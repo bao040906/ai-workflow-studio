@@ -291,7 +291,8 @@ it('detects blob: video outside [role="log"] and converts it to data:video/mp4;b
     arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
   }));
   Object.defineProperty(window, 'location', { value: { hostname: 'muse.ai', pathname: '/thread/t1' }, configurable: true });
-  document.body.innerHTML = '<div role="log">Delivered 10-second macro video</div><textarea aria-label="Nhắn tin"></textarea><div class="activity"><video src="blob:https://muse.ai/old-vid"></video></div>';
+  document.body.innerHTML = '<div role="log">Delivered 10-second macro video</div><textarea aria-label="Nhắn tin"></textarea><button aria-label="Gửi">Send</button><div class="activity"><video src="blob:https://muse.ai/old-vid"></video></div>';
+  document.querySelector('button')!.addEventListener('click', () => { document.querySelector('[role="log"]')!.textContent += ' make video'; });
   await import('../src/content/index');
 
   const subRes: any = await new Promise((resolve) => {
@@ -340,7 +341,8 @@ it('reads the active Muse task row and reports frame/detail progress', async () 
     },
   });
   Object.defineProperty(window, 'location', { value: { hostname: 'muse.ai', pathname: '/thread/t-active' }, configurable: true });
-  document.body.innerHTML = '<div role="log">Older archived task</div><textarea aria-label="Nhắn tin"></textarea>';
+  document.body.innerHTML = '<div role="log">Older archived task</div><textarea aria-label="Nhắn tin"></textarea><button aria-label="Gửi">Send</button>';
+  document.querySelector('button')!.addEventListener('click', () => { document.querySelector('[role="log"]')!.textContent += ' make video'; });
   await import('../src/content/index');
   const sub: any = await new Promise(resolve => listener({
     action: 'SUBMIT_MUSE_PROMPT', payload: { tabId: 42, jobId: 'active-job', itemId: 'active-item', prompt: 'make video', mediaType: 'Video' },
@@ -348,6 +350,31 @@ it('reads the active Muse task row and reports frame/detail progress', async () 
   document.body.insertAdjacentHTML('beforeend', '<div class="group/stacked-row"><button type="button">Create macro nail art video\nPlacing gold crystal, pearls, and beads\n23:44</button><div><span><button aria-label="Stop task"></button></span></div></div>');
   const poll: any = await new Promise(resolve => listener({ action: 'POLL_MUSE_RESULT', payload: { handle: sub.executionHandle } }, {}, resolve));
   expect(poll).toMatchObject({ success: true, state: 'running', stage: 'placing_details' });
+});
+
+it('does not report Muse running when Send leaves the prompt in the composer', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.resetModules();
+    let listener: any;
+    vi.stubGlobal('chrome', {
+      runtime: {
+        onMessage: { addListener: (fn: any) => { listener = fn; }, removeListener: vi.fn() },
+        sendMessage: vi.fn().mockResolvedValue({ success: true }),
+      },
+    });
+    Object.defineProperty(window, 'location', { value: { hostname: 'muse.ai', pathname: '/thread/new' }, configurable: true });
+    document.body.innerHTML = '<div role="log"></div><textarea aria-label="Nhắn tin"></textarea><button aria-label="Gửi">Send</button>';
+    await import('../src/content/index');
+    const response = new Promise<any>(resolve => listener({
+      action: 'SUBMIT_MUSE_PROMPT', payload: { tabId: 42, jobId: 'stuck', itemId: 'draft', prompt: 'make video', mediaType: 'Video' },
+    }, {}, resolve));
+    await vi.runAllTimersAsync();
+    expect(await response).toMatchObject({ success: false, state: 'needs_user_action', errorCode: 'MUSE_SUBMIT_NOT_ACCEPTED' });
+    expect((document.querySelector('textarea') as HTMLTextAreaElement).value).toBe('make video');
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('navigates Muse tab from an old thread to /thread/new before submitting, and aborts if not signed in', async () => {

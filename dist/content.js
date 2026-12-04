@@ -91,7 +91,8 @@
     }
     static async configure(request) {
       this.lastConfigurationWarnings = [];
-      this.button(["\u0110i\u1EC1u ki\u1EC7n k\xEDch ho\u1EA1t c\xE0i \u0111\u1EB7t", "Settings trigger"], this.composer()).click();
+      const openTrigger = this.button(["\u0110i\u1EC1u ki\u1EC7n k\xEDch ho\u1EA1t c\xE0i \u0111\u1EB7t", "Settings trigger"], this.composer());
+      if (!this.settingsPanelOpen()) openTrigger.click();
       await this.radio(request.mediaType === "Video" ? ["Video"] : ["H\xECnh \u1EA3nh", "Image"]);
       if (request.mediaType === "Video") {
         await this.radio(request.frames ? ["Khung h\xECnh", "Frames"] : ["Th\xE0nh ph\u1EA7n", "Ingredients"]);
@@ -150,16 +151,27 @@
         }
       }
       const closeTrigger = this.button(["\u0110i\u1EC1u ki\u1EC7n k\xEDch ho\u1EA1t c\xE0i \u0111\u1EB7t", "Settings trigger"], this.composer());
-      closeTrigger.click();
+      if (this.settingsPanelOpen()) closeTrigger.click();
       await this.wait(() => !this.settingsPanelOpen(), "settings close");
       return { model: "current", ratio: request.ratio, quantity: 1, warnings: [...this.lastConfigurationWarnings] };
     }
     static settingsPanelOpen() {
-      return Array.from(document.querySelectorAll("flow-prompt-box-settings")).some((panel) => {
+      const settingsTrigger = Array.from(
+        document.querySelectorAll("flow-base-prompt-box button")
+      ).find((button) => ["\u0111i\u1EC1u ki\u1EC7n k\xEDch ho\u1EA1t c\xE0i \u0111\u1EB7t", "settings trigger"].includes(text(button).toLowerCase()));
+      const expanded = settingsTrigger?.getAttribute("aria-expanded");
+      if (expanded === "true") return true;
+      if (expanded === "false") return false;
+      const panelIsVisible = Array.from(document.querySelectorAll("flow-prompt-box-settings")).some((panel) => {
         const style = window.getComputedStyle(panel);
         const rect = panel.getBoundingClientRect();
         return !panel.hidden && panel.getAttribute("aria-hidden") !== "true" && style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
       });
+      if (panelIsVisible) return true;
+      const radios = Array.from(document.querySelectorAll('[role="radio"]')).map((radio) => text(radio).toLowerCase());
+      const hasMediaSetting = radios.some((label) => ["image", "h\xECnh \u1EA3nh", "video"].includes(label));
+      const hasQuantitySetting = radios.some((label) => /^x1$/.test(label));
+      return hasMediaSetting && hasQuantitySetting;
     }
     static images(root = this.composer()) {
       return Array.from(root.querySelectorAll("flow-image-ingredient-chip img"));
@@ -1121,7 +1133,12 @@
             }
             if (editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement) {
               editor.focus();
-              editor.value = payload.prompt || "";
+              const setter = Object.getOwnPropertyDescriptor(
+                editor instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype,
+                "value"
+              )?.set;
+              if (!setter) throw Error("MUSE_COMPOSER_SETTER_MISSING");
+              setter.call(editor, payload.prompt || "");
               editor.dispatchEvent(new Event("input", { bubbles: true }));
             } else {
               editor.focus();
@@ -1129,22 +1146,48 @@
               editor.dispatchEvent(new Event("input", { bubbles: true }));
             }
             await new Promise((r) => setTimeout(r, 150));
+            const prompt = String(payload.prompt || "");
+            const readEditor = () => editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement ? editor.value : editor.textContent || "";
+            if (readEditor() !== prompt) throw Error("MUSE_PROMPT_READBACK_MISMATCH");
             const sendBtn = document.querySelector('button[type="submit"], button[aria-label*="G\u1EEDi" i], button[aria-label*="Send" i]');
-            if (sendBtn && !sendBtn.disabled) {
-              sendBtn.click();
-            } else {
-              editor.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true }));
+            if (!sendBtn || sendBtn.disabled || sendBtn.getAttribute("aria-disabled") === "true") {
+              throw Error("MUSE_SEND_BUTTON_UNAVAILABLE");
             }
+            const originalThread = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
+            sendBtn.click();
+            const accepted = () => {
+              const thread = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
+              if (thread && thread !== "new" && thread !== originalThread) return true;
+              const chat = document.querySelector('[role="log"], [aria-label="Tin nh\u1EAFn chat"]');
+              return !!(chat && prompt.length > 0 && chat.innerText?.includes(prompt.slice(0, 120)));
+            };
+            if (!accepted()) {
+              await new Promise((resolve, reject) => {
+                const timeout = setTimeout(() => {
+                  clearInterval(interval);
+                  reject(Error("MUSE_SUBMIT_NOT_ACCEPTED"));
+                }, 15e3);
+                const interval = setInterval(() => {
+                  if (accepted()) {
+                    clearTimeout(timeout);
+                    clearInterval(interval);
+                    resolve();
+                  }
+                }, 200);
+              });
+            }
+            const threadId = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
             submitted = true;
             sendResponse({
               success: true,
               state: "running",
-              executionHandle: handle
+              executionHandle: threadId && threadId !== "new" ? { ...handle, threadId } : handle
             });
           } catch (err) {
             if (!submitted) {
               activeMuseTask = null;
               preSubmitSnapshots.delete(resultIdentifier);
+              requests.delete(resultIdentifier);
             }
             sendResponse({
               success: false,

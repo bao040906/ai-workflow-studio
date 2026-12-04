@@ -49,6 +49,12 @@ function extractErrorCode(message?: string): string | undefined {
   return match ? match[1] : undefined;
 }
 
+function hasValidExecutionHandle(handle: any, tabId?: number): boolean {
+  return !!handle && Number.isInteger(handle.tabId) && handle.tabId > 0 &&
+    (tabId === undefined || handle.tabId === tabId) &&
+    typeof handle.resultIdentifier === 'string' && handle.resultIdentifier.length > 0;
+}
+
 function classifyResponseStage(errorCode?: string, message?: string): FlowExecutionStage {
   const combined = `${errorCode || ''} ${message || ''}`;
   if (/FLOW_LIBRARY_ASSET_NOT_FOUND|FLOW_UPLOAD_|FLOW_FILE_|FLOW_FRAME_|FLOW_WRONG_REFERENCE_TYPE|FLOW_DRAFT_NOT_EMPTY|FLOW_CONTROL_NOT_FOUND|uploaded image|asset picker|asset search|reference loaded/i.test(combined)) {
@@ -136,6 +142,7 @@ export class FlowAdapter extends BaseAdapter {
     projectId?: string;
     extensionId?: string;
     version?: string;
+    executionHandle?: any;
   }> {
     if (typeof chrome === 'undefined' || !chrome.tabs?.query) {
       try {
@@ -240,8 +247,10 @@ export class FlowAdapter extends BaseAdapter {
             authenticated: true,
             details: 'Flow project editor connected',
             tabId: tab.id,
+            projectId: state.projectId,
             extensionId: chrome.runtime?.id,
             version: chrome.runtime?.getManifest?.().version,
+            executionHandle: state?.executionHandle,
           };
         }
         diagnostics.push(
@@ -308,7 +317,34 @@ export class FlowAdapter extends BaseAdapter {
     if (typeof chrome === 'undefined' || !chrome.tabs?.query) {
       stage = 'bridge';
       try {
-        return await this.webBridge('FLOW_WEB_SUBMIT', request);
+        const response = await this.webBridge('FLOW_WEB_SUBMIT', request);
+        if (response?.success && response?.state === 'running' && !hasValidExecutionHandle(response.executionHandle)) {
+          // The hosted Canvas must never start polling an empty/partial handle. Ask
+          // the extension again for the exact active task on the same Flow project.
+          let recovered: any;
+          try {
+            const liveStatus = await this.webBridge('FLOW_WEB_STATUS', {
+              projectId: request.options?.projectId,
+              tabId: request.options?.tabId,
+            });
+            const candidate = liveStatus?.executionHandle;
+            if (hasValidExecutionHandle(candidate) && candidate.jobId === request.jobId && candidate.itemId === request.itemId) {
+              recovered = candidate;
+            }
+          } catch {
+            // Return an explicit reconciliation state below; do not poll or resend.
+          }
+          if (recovered) return { ...response, executionHandle: recovered };
+          return {
+            success: false,
+            state: 'needs_reconciliation',
+            errorCode: 'FLOW_SUBMISSION_HANDLE_MISSING',
+            stage: 'submit',
+            error: 'Flow returned a running response without a valid execution handle. The active task could not be matched to this job, so no poll or resend was attempted.',
+            userActionPrompt: 'Inspect the existing Flow task and reconcile it before running this node again.',
+          };
+        }
+        return response;
       } catch (error: any) {
         const msg = error?.message || String(error);
         const errorCode = extractErrorCode(msg) || 'FLOW_RUNTIME_UNAVAILABLE';
@@ -435,12 +471,7 @@ export class FlowAdapter extends BaseAdapter {
                 resultIdentifier: response.resultIdentifier,
               };
 
-              const hasValidHandle = (candidate: any) =>
-                !!candidate &&
-                Number.isInteger(candidate.tabId) &&
-                candidate.tabId === tabId &&
-                typeof candidate.resultIdentifier === 'string' &&
-                candidate.resultIdentifier.length > 0;
+              const hasValidHandle = (candidate: any) => hasValidExecutionHandle(candidate, tabId);
 
               // A stale/partially injected content script can acknowledge submit
               // without returning its snapshot handle. Recover the handle from the
@@ -584,7 +615,7 @@ export class FlowAdapter extends BaseAdapter {
 
   async getJobStatus(identifierOrHandle: string | any): Promise<ProviderJobResult> {
     const handle = typeof identifierOrHandle === 'object' ? identifierOrHandle : null;
-    if (!handle || !handle.tabId || !handle.resultIdentifier) {
+    if (!hasValidExecutionHandle(handle)) {
       return {
         success: false,
         state: 'needs_reconciliation',

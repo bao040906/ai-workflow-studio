@@ -788,7 +788,13 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
           }
           if (editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement) {
             editor.focus();
-            editor.value = payload.prompt || '';
+            // React-controlled composers ignore a plain .value assignment on some renders.
+            const setter = Object.getOwnPropertyDescriptor(
+              editor instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype,
+              'value',
+            )?.set;
+            if (!setter) throw Error('MUSE_COMPOSER_SETTER_MISSING');
+            setter.call(editor, payload.prompt || '');
             editor.dispatchEvent(new Event('input', { bubbles: true }));
           } else {
             editor.focus();
@@ -796,22 +802,42 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
             editor.dispatchEvent(new Event('input', { bubbles: true }));
           }
           await new Promise(r => setTimeout(r, 150));
+          const prompt = String(payload.prompt || '');
+          const readEditor = () => editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement
+            ? editor.value : editor.textContent || '';
+          if (readEditor() !== prompt) throw Error('MUSE_PROMPT_READBACK_MISMATCH');
           const sendBtn = document.querySelector<HTMLButtonElement>('button[type="submit"], button[aria-label*="Gửi" i], button[aria-label*="Send" i]');
-          if (sendBtn && !sendBtn.disabled) {
-            sendBtn.click();
-          } else {
-            editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+          if (!sendBtn || sendBtn.disabled || sendBtn.getAttribute('aria-disabled') === 'true') {
+            throw Error('MUSE_SEND_BUTTON_UNAVAILABLE');
           }
+          const originalThread = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
+          sendBtn.click();
+          const accepted = () => {
+            const thread = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
+            if (thread && thread !== 'new' && thread !== originalThread) return true;
+            const chat = document.querySelector('[role="log"], [aria-label="Tin nhắn chat"]');
+            return !!(chat && prompt.length > 0 && (chat as HTMLElement).innerText?.includes(prompt.slice(0, 120)));
+          };
+          if (!accepted()) {
+            await new Promise<void>((resolve, reject) => {
+              const timeout = setTimeout(() => { clearInterval(interval); reject(Error('MUSE_SUBMIT_NOT_ACCEPTED')); }, 15_000);
+              const interval = setInterval(() => {
+                if (accepted()) { clearTimeout(timeout); clearInterval(interval); resolve(); }
+              }, 200);
+            });
+          }
+          const threadId = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
           submitted = true;
           sendResponse({
             success: true,
             state: 'running',
-            executionHandle: handle,
+            executionHandle: threadId && threadId !== 'new' ? { ...handle, threadId } : handle,
           });
         } catch (err: any) {
           if (!submitted) {
             activeMuseTask = null;
             preSubmitSnapshots.delete(resultIdentifier);
+            requests.delete(resultIdentifier);
           }
           sendResponse({
             success: false,

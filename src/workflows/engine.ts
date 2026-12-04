@@ -4,6 +4,32 @@ import { db } from '../storage/db';
 import { getSettings } from '../storage/chromeStorage';
 import {downloadVerifiedVideo} from '../providers/flow/videoDownload';
 
+function hasValidFlowHandle(handle: any): boolean {
+  return !!handle && Number.isInteger(handle.tabId) && handle.tabId > 0 &&
+    typeof handle.resultIdentifier === 'string' && handle.resultIdentifier.length > 0;
+}
+
+async function recoverFlowExecutionHandle(adapter: any, request: any): Promise<any | undefined> {
+  if (typeof adapter?.getStatus !== 'function') return undefined;
+  try {
+    const status = await adapter.getStatus({
+      projectId: request.options?.projectId,
+      tabId: request.options?.tabId,
+    });
+    const candidate = status?.executionHandle;
+    if (
+      hasValidFlowHandle(candidate) &&
+      candidate.jobId === request.jobId &&
+      candidate.itemId === request.itemId &&
+      (request.options?.tabId === undefined || candidate.tabId === request.options.tabId) &&
+      (!request.options?.projectId || candidate.projectId === request.options.projectId)
+    ) return candidate;
+  } catch {
+    // Keep the original submit state; recovery must never trigger a second submit.
+  }
+  return undefined;
+}
+
 export interface ExecutionContext {
   workflowId: string;
   flowProjectId?: string;
@@ -259,7 +285,19 @@ export class WorkflowEngine {
           (r.errorCode === 'FLOW_POLL_TIMEOUT' || r.errorCode === 'FLOW_BRIDGE_TIMEOUT');
 
         const deadline=Date.now()+Math.max(10,Math.min(900,cfg.timeoutSeconds||600))*1000;
+        if (res.errorCode === 'FLOW_PROJECT_BUSY' && !hasValidFlowHandle(res.executionHandle)) {
+          res = {
+            ...res,
+            success: false,
+            state: 'needs_reconciliation',
+            errorCode: 'FLOW_BUSY_HANDLE_MISSING',
+            error: 'Flow has an active task but did not return its handle. No new generation was submitted; inspect the selected Flow project and reconcile that task.',
+          };
+        }
         if (res.errorCode === 'FLOW_PROJECT_BUSY' && res.executionHandle) {
+          if (!hasValidFlowHandle(res.executionHandle)) {
+            throw new Error('FLOW_BUSY_HANDLE_MISSING: Flow reported an active task without a valid result handle. Inspect the Flow tab before retrying.');
+          }
           let busyRes = await adapter.getJobStatus(res.executionHandle);
           let busyTimeoutRetries = 0;
           while (
@@ -269,7 +307,11 @@ export class WorkflowEngine {
             if (isTransientPollTimeout(busyRes)) busyTimeoutRetries += 1;
             else busyTimeoutRetries = 0;
             await new Promise(resolve => setTimeout(resolve, 3000));
-            busyRes = await adapter.getJobStatus(busyRes.executionHandle || res.executionHandle);
+            const nextHandle = busyRes.executionHandle || res.executionHandle;
+            if (!hasValidFlowHandle(nextHandle)) {
+              throw new Error('FLOW_BUSY_HANDLE_MISSING: Flow lost the active task result handle while it was being reconciled. Inspect the Flow tab before retrying.');
+            }
+            busyRes = await adapter.getJobStatus(nextHandle);
           }
           if (busyRes.state === 'completed' || busyRes.state === 'failed') {
             res = await adapter.submit(submitPayload);
@@ -283,11 +325,39 @@ export class WorkflowEngine {
             );
           }
         }
+        if (
+          (res.state === 'running' || isTransientPollTimeout(res)) &&
+          !hasValidFlowHandle(res.executionHandle)
+        ) {
+          const recovered = await recoverFlowExecutionHandle(adapter, submitPayload);
+          if (recovered) {
+            res = { ...res, executionHandle: recovered };
+          } else {
+            res = {
+              success: false,
+              state: 'needs_reconciliation',
+              errorCode: 'FLOW_SUBMISSION_HANDLE_MISSING',
+              stage: 'submit',
+              error: 'Flow accepted or may have accepted the submission, but its handle was missing and could not be recovered from the same Flow tab/project. No poll or duplicate submission was attempted.',
+              userActionPrompt: 'Check the selected Flow tab for an existing generation. Reconcile it before running this node again.',
+            };
+          }
+        }
         let pollTimeoutRetries = 0;
         while (
           (res.state === 'running' || (isTransientPollTimeout(res) && pollTimeoutRetries < 5)) &&
           Date.now() < deadline
         ) {
+          if (!hasValidFlowHandle(res.executionHandle)) {
+            res = {
+              success: false,
+              state: 'needs_reconciliation',
+              errorCode: 'FLOW_SUBMISSION_HANDLE_MISSING',
+              stage: 'submit',
+              error: 'Flow reported a running task without a valid result handle. No poll or duplicate submission was attempted; inspect the Flow tab and reconcile the active task.',
+            };
+            break;
+          }
           if (isTransientPollTimeout(res)) pollTimeoutRetries += 1;
           else pollTimeoutRetries = 0;
           await new Promise(resolve=>setTimeout(resolve,3000));

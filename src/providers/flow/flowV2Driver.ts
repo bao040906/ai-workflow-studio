@@ -100,7 +100,10 @@ export class FlowV2Driver {
     this.lastConfigurationWarnings = [];
     // Flow may replace its composer/button subtree after a setting is applied.
     // Keep no trigger reference across those rerenders.
-    this.button(['Điều kiện kích hoạt cài đặt', 'Settings trigger'], this.composer()).click();
+    const openTrigger = this.button(['Điều kiện kích hoạt cài đặt', 'Settings trigger'], this.composer());
+    // Flow can preserve an already-open settings panel between runs. Treat this
+    // as an "ensure open" operation rather than blindly toggling its state.
+    if (!this.settingsPanelOpen()) openTrigger.click();
     await this.radio(request.mediaType === 'Video' ? ['Video'] : ['Hình ảnh', 'Image']);
     if (request.mediaType === 'Video') {
       await this.radio(request.frames ? ['Khung hình', 'Frames'] : ['Thành phần', 'Ingredients']);
@@ -169,18 +172,37 @@ export class FlowV2Driver {
       }
     }
     const closeTrigger = this.button(['Điều kiện kích hoạt cài đặt', 'Settings trigger'], this.composer());
-    closeTrigger.click();
+    // Selecting a setting can close the panel as a side effect on some Flow
+    // builds. Do not click the toggle again in that case: it would reopen the
+    // panel and then make the workflow time out while waiting for it to close.
+    if (this.settingsPanelOpen()) closeTrigger.click();
     await this.wait(() => !this.settingsPanelOpen(), 'settings close');
     return { model: 'current', ratio: request.ratio, quantity: 1, warnings: [...this.lastConfigurationWarnings] };
   }
 
   static settingsPanelOpen(): boolean {
-    return Array.from(document.querySelectorAll<HTMLElement>('flow-prompt-box-settings')).some((panel) => {
+    const settingsTrigger = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('flow-base-prompt-box button')
+    ).find((button) => ['điều kiện kích hoạt cài đặt', 'settings trigger'].includes(text(button).toLowerCase()));
+    const expanded = settingsTrigger?.getAttribute('aria-expanded');
+    if (expanded === 'true') return true;
+    if (expanded === 'false') return false;
+
+    const panelIsVisible = Array.from(document.querySelectorAll<HTMLElement>('flow-prompt-box-settings')).some((panel) => {
       const style = window.getComputedStyle(panel);
       const rect = panel.getBoundingClientRect();
       return !panel.hidden && panel.getAttribute('aria-hidden') !== 'true' &&
         style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
     });
+    if (panelIsVisible) return true;
+
+    // Older and mocked Flow layouts expose the settings popover only through
+    // its radio controls. Require both the media selector and quantity control
+    // so unrelated radios elsewhere on the page do not look like an open panel.
+    const radios = Array.from(document.querySelectorAll<HTMLElement>('[role="radio"]')).map((radio) => text(radio).toLowerCase());
+    const hasMediaSetting = radios.some((label) => ['image', 'hình ảnh', 'video'].includes(label));
+    const hasQuantitySetting = radios.some((label) => /^x1$/.test(label));
+    return hasMediaSetting && hasQuantitySetting;
   }
 
   static images(root: ParentNode = this.composer()) {
