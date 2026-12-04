@@ -1,0 +1,34 @@
+AI Workflow Studio 1.1.0 — Canvas
+30/11/2026, Asia/Bangkok
+
+Đã khảo sát trực tiếp Canvas TobyFlow trên labs.toby.vn: toolbar, danh mục node, menu node, Workflow settings, bảng Config/Results, Prompt/Mention nâng cao và cấu hình nhánh Flow. Giữ nhận diện AI Workflow Studio; bố cục/tương tác dựa theo trang tham chiếu, không dùng thương hiệu TobyFlow.
+
+PHẦN ĐÃ BỔ SUNG
+- Nền canvas tối chấm; toolbar dọc; header nổi; nút Save/Reset/import/export; node media lớn và prompt thu gọn; panel Config/Results bên phải; minimap, zoom, fit, recenter; giao diện sáng/tối.
+- Danh mục tìm kiếm 17 loại node, bỏ Muse. Chọn/kéo canvas, chọn node, kéo dây, chặn vòng lặp và kết nối chính nó.
+- Menu node: chạy node cùng upstream (có thể tạo lại media), reset, copy slug, copy node, duplicate, tạo nhánh downstream, cấu hình, xóa. Nhánh sao chép giữ đầu vào ngoài nhánh và remap dây nội bộ. Ctrl+C/V dùng bộ nhớ nội bộ trang; Ctrl+D nhân bản; Ctrl+S lưu; Ctrl+Z/Shift+Ctrl+Z undo/redo; N thêm node; Escape đóng panel.
+- Lưu/khôi phục bản nháp IndexedDB, import JSON có kiểm tra, export JSON. Undo/redo trong phiên trang; không khôi phục lịch sử undo sau reload.
+- Form cấu hình theo node: tên/slug/enabled, prompt, own prompt, model, type, ratio, thinking, duration, auto download, upload ảnh, text extract, transform, wait, condition, merge, Telegram, AI agent. Kết nối đầu vào có nút xóa và tăng/giảm thứ tự.
+- Prompt multi-prompt dùng dòng --- phân tách; Flow mở rộng thành các lần submit tuần tự. Reference All/Mention, @slug text composition. Không tự đoán quan hệ first/last từ reference.
+- Cổng prompt/ref_media/first_frame/last_frame riêng cho Flow; video1/video2 cho merge. Thư viện media cục bộ, quét URL ảnh/video truy cập được từ Flow đang hiển thị; loại bỏ video thumbnail. Scan more cuộn thêm một màn hình, không khẳng định quét hết nội dung ảo hóa.
+- Cài đặt delay, stop on error, chạy nhánh độc lập song song, retry local tối đa3, timeout polling Flow. Các tác vụ Flow trong engine giữ tuần tự; không retry tự động các provider submit/Telegram/download chưa rõ kết quả. Stop dừng giữa các node, không hủy tác vụ đã gửi tới provider.
+- Nhánh mẫu Nail before/after thuần Flow. Thumbnail trống là placeholder đầu vào chưa chọn, không phải kết quả sinh giả.
+- Telegram hỗ trợ input ảnh qua sendPhoto (HTTP URL hoặc multipart khi data/blob), hoặc sendMessage; không gửi Telegram live trong lần kiểm tra này.
+
+KIỂM CHỨNG
+- Build tsc/Vite/content IIFE thành công.
+- 51/51 tests, 15files pass. Các test mới kiểm tra duplicate branch, layout, import validation, serialization Flow trong parallel scheduler, không retry submit, multi-prompt, Mention reference edge order.
+- Điều khiển Cốc Cốc chạy giao diện local HTTP: thêm Prompt, sửa nội dung, chạy và thấy kết quả thực; lưu rồi reload khôi phục; nhân bản rồi Undo; mở Flow Config; nạp nhánh mẫu; kiểm tra bố cục và chụp ảnh.
+- Kiểm tra HTTP local không chứng minh end-to-end trên extension đã cài. Không phát sinh lượt tạo media mới trong lần khảo sát Canvas.
+
+CHƯA TƯƠNG ĐƯƠNG / KHÔNG THUỘC BẢN NÀY
+- Share lên máy chủ TobyFlow, Assistant dùng backend của họ, Pro/Premium gating, Max Speed API đặc thù không sao chép.
+- Prompt Mention Mode Auto/All/Mention của TobyFlow chưa được tái tạo đầy đủ; bản này có @slug và Ref All/Mention. AI Agent tách thành node riêng, không đồng nhất với Agent của TobyFlow.
+- Chưa có grouping/reparent nhiều node thành frame; Note hiện là ghi chú co giãn. Chưa có history kết quả nhiều phiên bản/provider.
+- Provider ChatGPT/Grok/Gemini giữ adapter hiện có và cần tài khoản/key; không đánh dấu mọi mode DOM là chạy được.
+- Tự xuất video từ Flow renderer không lộ URL vẫn cần hoàn thiện. Auto download chỉ hoạt động khi có URL media thật.
+- Workflow chạy trong trang Canvas, cần giữ trang mở; chưa phải workflow engine bền vững hoàn toàn trong background. Không tuyên bố phục hồi workflow đang chạy sau khi đóng Canvas.
+- Muse bỏ qua theo yêu cầu. Không tuyên bố 100% chức năng tương đương TobyFlow.
+
+SỬ DỤNG
+Cập nhật bản unpacked từ dist hoặc ZIP 1.1.0, mở extension > Canvas. Nhấn + hoặc N để thêm node, double-click hoặc ⚙ để chỉnh; menu ··· cho thao tác node. Save lưu cục bộ. Chọn Nail before/after trong danh mục để nạp nhánh mẫu; thao tác này thay thế canvas hiện tại (có thể Undo), nên export trước nếu cần giữ riêng.

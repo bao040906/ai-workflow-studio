@@ -1,0 +1,16 @@
+node_modules/
+.npm-cache/
+work/
+mcp-server/shared-mcp-jobs.json
+research/
+native-dist/
+web-dist-1.6.57/
+*.zip
+.env
+.env.*
+*.pem
+*.p12
+*.key
+*.log
+.DS_Store
+Thumbs.db

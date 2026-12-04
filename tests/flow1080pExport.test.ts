@@ -1,0 +1,11 @@
+// @vitest-environment happy-dom
+import {it,expect,afterEach} from 'vitest';
+import {exportFlowVideoInPage} from '../src/providers/flow/exportVideo';
+afterEach(()=>{document.body.innerHTML='';});
+function fixture(disabled=false){window.location.href='https://flow.google.com/project/p';document.body.innerHTML='<flow-grid-tile-container data-aiws-export="test"><flow-video-tile><img class="thumbnail"></flow-video-tile><button aria-label="Tuỳ chọn khác">more</button></flow-grid-tile-container>';
+ Object.defineProperty(document.querySelector('img')!,'naturalWidth',{value:1080,configurable:true});
+ let selected='';document.querySelector('button')!.onclick=()=>{const d=document.createElement('button');d.setAttribute('role','menuitem');d.textContent='downloadTải xuống';d.onclick=()=>{for(const text of ['720p Kích thước gốc','1080p Đã tăng độ phân giải']){const q=document.createElement('button');q.setAttribute('role','menuitem');q.textContent=text;if(disabled&&text.startsWith('1080p'))q.setAttribute('aria-disabled','true');q.onclick=()=>{selected=text};document.body.append(q);}};document.body.append(d);};return()=>selected;}
+it('requests the 1080p upscaled export instead of the 720p original',async()=>{const selected=fixture();expect(await exportFlowVideoInPage('test')).toEqual({attempted:true,requestedResolution:'1080p'});expect(selected()).toBe('1080p Đã tăng độ phân giải');});
+it('reports unavailable 1080p without silently downloading 720p',async()=>{const selected=fixture(true);await expect(exportFlowVideoInPage('test')).rejects.toThrow('FLOW_1080P_UNAVAILABLE');expect(selected()).toBe('');});
+it('keeps the export target tied to the stable video tile for native input',async()=>{const selected=fixture();expect(await exportFlowVideoInPage('test',true)).toEqual({attempted:false,nativeChoiceReady:true,requestedResolution:'1080p'});expect(selected()).toBe('');expect(document.querySelector('flow-grid-tile-container')?.getAttribute('data-aiws-export')).toBe('test');expect(document.querySelector('[data-aiws-export-choice]')).toBeNull();});
+it('waits while Flow still renders the video, even if a thumbnail is present',async()=>{fixture();document.querySelector('flow-video-tile')!.append(document.createElement('flow-pending-tile'));await expect(exportFlowVideoInPage('test')).rejects.toThrow('FLOW_VIDEO_NOT_READY');});

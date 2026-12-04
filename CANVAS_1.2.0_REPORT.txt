@@ -1,0 +1,43 @@
+AI Workflow Studio 1.2.0 — Canvas projects & clipboard
+30/11/2026, Asia/Bangkok
+
+ĐÃ HOÀN THÀNH
+1. Nhiều project Canvas: tạo mới, đổi tên trong header, chuyển project, nhân bản cả project. Mỗi project có ID/dữ liệu riêng. Tự lưu và Save ghi đúng project; các lần lưu cùng project được xếp thứ tự để không ghi đè bằng snapshot cũ. Giữ bản nháp canvas-draft trước đây như một project. Ghi nhớ project cuối cùng để khôi phục khi reload. Khi chuyển project, lưu trước, reset Undo/Redo và selection; chặn đổi project khi đang chạy.
+2. Copy/paste: chọn nhiều node bằng kéo vùng hoặc Ctrl+A; Ctrl+C/Ctrl+V hoặc nút Copy/Paste trên toolbar và menu. Dán cùng project hoặc sang project khác. Giữ thứ tự/vị trí tương đối và dây nối giữa các node đã chọn; không mang các dây đi ra node ngoài vùng chọn. ID và @slug được đổi; mention nội bộ được cập nhật. Kết quả/status cũ bị xóa ở bản dán, tránh tưởng rằng node mới đã chạy. Buffer nội bộ giúp dán ngay mà không chờ quyền clipboard trình duyệt.
+3. Thêm workflow mẫu Local processing example để chạy thử trực tiếp không cần API key.
+4. Sửa Download executor: không nuốt lỗi tải; giữ đuôi MP4/WebM/ảnh; nhận outputUrl từ node trước. Trong extension, chỉ xác nhận tải hoàn tất khi Chrome báo complete và bytes > 0. Trang HTTP chỉ báo initiated, không tự tạo receipt completed giả.
+5. Sửa Wait cho phép 0 giây và Merge Data không làm mất đầu vào khi nhiều dây nối cùng cổng input.
+
+BẰNG CHỨNG THAO TÁC THỰC TẾ TRÊN CỐC CỐC
+- Mở Canvas local cùng mã React/engine của dự án.
+- Copy nhánh 8 node/8 dây, tạo project mới, đổi tên, Paste: giữ đủ node và dây; đổi lại project gốc thấy nguyên bản. Reload khôi phục đúng project đã chọn.
+- Nhân bản cả project, kiểm tra dữ liệu riêng.
+- Chạy Local processing example bằng nút Run Canvas: Text, Extract, Condition, Wait, Result completed; false branch skipped. Results xác nhận conditionMet true, value CANVAS_OK.
+- Copy 6 node/5 dây của pipeline trên bằng nút Copy, chuyển sang project mới, Paste: trạng thái về idle; bấm Run lại hoàn tất đúng nhánh.
+- Thử Ctrl+A chọn được nhiều node. Việc mô phỏng Ctrl+C/V qua công cụ gặp clipboard ảo của công cụ; không tính đây là chứng minh đầy đủ phím tắt hệ điều hành. Nút Copy/Paste đã được xác minh trực tiếp. Mã phím tắt có sẵn; không đánh đồng lỗi clipboard ảo của công cụ với kết quả kiểm thử bàn phím thật.
+
+KIỂM TRA TỪNG NODE BẰNG ENGINE THẬT TRONG TRÌNH DUYỆT
+Prompt/Text: multi-prompt one → two, PASS.
+Text Extract: marker, regex, JSON, PASS.
+Image/Video Reference: giữ ảnh PNG thật 16x16, PASS.
+Transform: crop thành ảnh 8x16, pixel tâm RGBA 0,0,255,255, PASS.
+Condition: contains trả true, PASS.
+Wait: quan sát delay 50ms, PASS.
+Merge Data: giữ a,b,c đúng thứ tự, PASS.
+AI Agent: AI off pass-through chính xác, PASS cho chế độ này; chưa gọi model AI thật.
+Note: giữ title/text, PASS.
+Telegram: dry-run không gửi mạng, PASS cho dry-run; chưa gửi bot live.
+Output: CANVAS_OK, PASS.
+Merge Videos: ghép hai lần clip MP4 thật thành WebM 457895 bytes, xác nhận số clip và frame render; audio tắt trong bài kiểm tra này. PASS cho cấu hình đó.
+Download: kích hoạt tải PNG từ node. File Downloads/canvas-node-qa_1796015502700.png tồn tại, 120 bytes, header PNG xác nhận 16x16. PASS thao tác tải; HTTP node vẫn ghi đúng initiated vì không tự biết tình trạng Chrome downloads.
+Flow, ChatGPT, Grok, Gemini: CHƯA XÁC MINH END-TO-END từ bản extension cài thực trong lượt này; không thay provider bằng mock rồi gọi đó là chạy thật. Muse bỏ qua theo yêu cầu.
+
+KIỂM THỬ TỰ ĐỘNG
+56/56 tests, 17 test files passed. Build tsc + Vite + content IIFE thành công. Các test gồm unit/DOM fixture/mock/integration; không dùng số lượng test để khẳng định mọi provider live đã hoàn tất.
+
+GIỚI HẠN CÒN LẠI
+Công cụ điều khiển không truy cập trang chrome-extension:// để thao tác Canvas cài thực. Kiểm tra trên local HTTP xác nhận UI và engine cục bộ, không phải lượt chạy toàn bộ nhánh Google Flow. Nhánh Flow từ reference tới video/tải tự động vẫn chưa được nghiệm thu end-to-end. Trình phát Flow không lộ URL video vẫn yêu cầu thao tác tải thủ công theo cơ chế đã nêu ở các báo cáo trước. Không tuyên bố mọi node đã chạy live.
+Project/clipboard đang lưu cục bộ; chưa đồng bộ nhiều máy. Undo/Redo giới hạn trong project và phiên trang; chuyển project sẽ reset lịch sử. Chưa có xóa project hoặc phục hồi workflow provider sau khi đóng trang. Project cũ của extension và bản local HTTP dùng hai kho dữ liệu tách biệt.
+
+CÁCH DÙNG
+Cập nhật extension từ C:/Users/Admin/extension/dist hoặc ZIP 1.2.0 rồi tải lại extension. Vào Canvas > Projects > + New project. Đổi tên ở header. Chọn node bằng kéo vùng; dùng Copy/Paste trên thanh bên hoặc Ctrl+C/V. Với nhóm node, chỉ những dây có cả hai đầu thuộc vùng chọn được mang sang project đích. Projects > Duplicate project tạo bản sao độc lập và reset kết quả chạy cũ.

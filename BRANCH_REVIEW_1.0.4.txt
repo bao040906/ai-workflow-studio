@@ -1,0 +1,16 @@
+TobyFlow branch review — 30/11/2026 — AI Workflow Studio 1.0.4
+Observed on https://labs.toby.vn/app/spaces/wf_1795971601499_dc619253 via normal live UI.
+Flow Generate 5: connected Prompt 5 (own prompt off); Nano Banana 2.1; Thinking Medium; Image; 9:16; quantity1; reference original Image/Video node; auto download off.
+Flow Generate 6: connected Prompt 6 (own prompt off); Nano Banana 2.1; Thinking Medium; Image; 9:16; quantity1; reference output of Generate5; auto download off.
+Muse primary node: connected Prompt7 (own prompt off); Spark1.3; Video20s (not10s);9:16; FPS/resolution/voice Default; connections from both Flow5 and Flow6. UI says Reference Images max1 despite two connected image sources, so their actual selection/order is not established. Upload video result to Flow off; Delete after gen on; Auto download off. Muse tab not opened.
+Prompt5 asks final decorated nail image, Prompt6 natural matching nail, Prompt7 progressive application video. Prompt7 requests10s while Muse configuration20s: original workflow has a timing inconsistency. Reference node shows preview unavailable. No live execution of this branch was performed.
+
+Implemented this iteration:
+- Reactive canvas generator form for prompt/type/model/ratio/duration/thinking, image URL/file source.
+- Muse prompt/ref input ports and propagation of ordered references/options. image_ref alias accumulated alongside ref_media.
+- Two dependent image generations and explicit before->first frame / finished->last frame Flow variant, available from Nail before/after toolbar. User must upload reference before running.
+- Muse variant represented in template source but not advertised as executable: existing Muse DOM driver is unavailable. Two Muse references are not treated as proven frame semantics.
+- Explicitly reject unsupported thinking selection rather than silently ignoring Medium. Default template uses current model/thinking. Named Nano Banana2.1 selection and thinking Medium still need verified live controls before parity.
+
+Verification: 42/42 tests,12files passed. Two new tests use mocked adapters to verify dependent image data/frame order and Muse settings/reference propagation. Build tsc/Vite/IIFE passed. This is not live end-to-end verification of installed extension.
+Remaining: Muse web execution, exact named Flow model/thinking controls, automated video export, extension end-to-end test. Consequently original TobyFlow branch is NOT yet fully reproduced. Existing code remains Partial; no full-parity claim.

@@ -1,0 +1,44 @@
+{
+  "name": "ai-workflow-studio",
+  "version": "1.6.65",
+  "description": "AI Workflow Studio - Advanced AI Generation, Motion Studio, and Visual Workflow Automation Extension",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build && esbuild src/content/index.ts --bundle --format=iife --target=chrome120 --outfile=dist/content.js",
+    "test": "vitest run",
+    "dev:web": "vite --config vite.web.config.ts --open /canvas.html",
+    "build:web": "tsc && vite build --config vite.web.config.ts && node scripts/copy-canvas-index.mjs",
+    "serve:web": "vite preview --config vite.web.config.ts --open /canvas.html"
+  },
+  "dependencies": {
+    "@xyflow/react": "^12.3.6",
+    "dexie": "^4.0.10",
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.280",
+    "@types/node": "^22.10.1",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "esbuild": "^0.25.12",
+    "fake-indexeddb": "^6.2.8",
+    "happy-dom": "^21.0.4",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.1",
+    "vitest": "^2.1.8"
+  }
+}
+
+
+
+
+
+
+
+

@@ -1,0 +1,37 @@
+AI Workflow Studio 1.0.2 — Flow references/frames — 30/11/2026
+
+Đã bổ sung:
+- Gen: nhập ảnh PNG/JPEG/WebP, chọn từ thư viện, mapping All/Sequential/None.
+- Video: chọn Ingredients hoặc First/Last Frames; lưu ID riêng từng frame.
+- Queue: lưu/khôi phục frames, chế độ chuẩn bị; báo lỗi nếu media bị mất.
+- Adapter: chuyển Blob thành base64 có MIME/name, tránh mất dữ liệu qua Chrome JSON messaging.
+- Giới hạn ảnh 10 MiB mỗi ảnh, tổng base64 references 20 MiB, tối đa 3 references.
+- Content driver cập nhật theo DOM Flow trực tiếp quan sát: ProseMirror, Material radio aria-checked,
+  flow-base-prompt-box, .frame-trigger, asset listbox, nút Add to prompt.
+- Upload helper sử dụng file input/change handler của giao diện Flow, hỗ trợ detached file input.
+  Không gọi endpoint nội bộ, không đọc cookie/token. Khôi phục prototype click sau khi nhận input hoặc timeout.
+- Chờ thumbnail thực sự tải xong ở từng frame/reference trước submit.
+- Dùng model/duration đang chọn trên Flow; không quảng cáo chuyển model theo tên chưa xác minh.
+- Chỉ chuẩn bị: gắn ảnh + prompt, dừng trước khi gửi tạo.
+- Không ghi đè Flow draft đã có nội dung/media.
+- Kết quả: lọc theo tile và nhãn prompt, không nhận thumbnail video làm ảnh đầu ra;
+  cache kết quả để polling lặp lại không làm mất snapshot.
+- Workflow: thêm cổng first_frame/last_frame và truyền references, theo dõi Flow async.
+
+Kiểm thử:
+37/37 tests đạt trước bước đóng gói; gồm 4 DOM fixture tests về hai ô frame,
+reference ingredients, draft protection và named model; 2 transport tests về byte/MIME và giới hạn.
+Build TypeScript/Vite/IIFE thành công. DOM fixture test không chứng minh toàn bộ Flow live.
+
+Quan sát trực tiếp trên Flow:
+- Đã mở cài đặt Video/Frames, kiểm tra các ô Bắt đầu/Kết thúc.
+- Đã gắn ảnh sẵn trong dự án vào frame đầu và thấy thumbnail chip, sau đó trả lại chế độ ảnh/draft trống.
+- Đã mở chooser tải ảnh kiểm tra ai-studio-start.png. Browser Use từ chối setFiles vì tiện ích ChatGPT
+  chưa bật Allow access to file URLs. Chưa tải ảnh kiểm tra, chưa gửi tạo, chưa tiêu credit trong phiên này.
+
+Bước cần người dùng:
+1. Cốc Cốc -> quản lý tiện ích -> ChatGPT -> Details -> Allow access to file URLs.
+2. Reload AI Workflow Studio để nhận dist phiên bản 1.0.2, rồi reload tab Flow.
+3. Trả quyền điều khiển để tiếp tục kiểm tra ảnh tham chiếu và first/last frames.
+
+Tình trạng nghiệm thu: triển khai + tests cục bộ xong; upload và generation Flow live đang chờ kiểm tra.

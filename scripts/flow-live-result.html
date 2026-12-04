@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>Flow live result verification</title><style>body{font:17px system-ui;margin:32px;background:#111827;color:white}canvas{width:480px;margin:12px}pre{white-space:pre-wrap}</style><h1>Flow live: kiểm tra frame đầu/cuối</h1><button id="check">Phân tích video đã tải</button><pre id="result">Chưa kiểm tra</pre><div id="frames"></div><video id="video" controls style="width:640px" src="/work/flow-live/first-last-result.mp4"></video>
+<script type="module">
+const video=document.querySelector('video');const result=document.querySelector('#result');document.querySelector('#check').onclick=async()=>{
+try{
+ if(video.readyState<2)await new Promise((resolve,reject)=>{video.onloadeddata=resolve;video.onerror=reject});
+ video.pause();const rows=[];
+ for(const time of [0.1,video.duration-0.15]){video.currentTime=time;await new Promise(resolve=>video.onseeked=resolve);const c=document.createElement('canvas');c.width=video.videoWidth;c.height=video.videoHeight;c.getContext('2d').drawImage(video,0,0);document.querySelector('#frames').append(c);const pixel=Array.from(c.getContext('2d').getImageData(c.width/2,c.height/2,1,1).data);rows.push({time,centerRGBA:pixel});}
+ result.textContent=JSON.stringify({duration:video.duration,width:video.videoWidth,height:video.videoHeight,samples:rows,firstRed:rows[0].centerRGBA[0]>rows[0].centerRGBA[2]+60,lastBlue:rows[1].centerRGBA[2]>rows[1].centerRGBA[0]+60},null,2);
+}catch(e){result.textContent='FAIL '+e.message;}};
+</script>
