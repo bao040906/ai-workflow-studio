@@ -29,7 +29,7 @@ chrome.runtime.onMessageExternal.addListener((message,sender,sendResponse)=>{
   }
   const action=message?.action;
   console.info('[Background ExternalBridge]',JSON.stringify({action,origin:senderBase}));
-  const task=action==='FLOW_WEB_STATUS'?webFlowAdapter.getStatus()
+  const task=action==='FLOW_WEB_STATUS'?webFlowAdapter.getStatus(message.payload)
     :action==='FLOW_WEB_SUBMIT'?webFlowAdapter.submit(message.payload)
     :action==='FLOW_WEB_POLL'?webFlowAdapter.getJobStatus(message.payload)
     :action==='MUSE_WEB_STATUS'?webMuseAdapter.getStatus(message.payload)
@@ -255,7 +255,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return false;
       }
       if (bridgeAction === 'FLOW_WEB_STATUS') {
-        webFlowAdapter.getStatus().then(sendResponse).catch((err: any) => sendResponse({ success: false, errorCode: 'FLOW_STATUS_FAILED', stage: 'bridge', error: err.message }));
+        webFlowAdapter.getStatus(payload.payload).then(sendResponse).catch((err: any) => sendResponse({ success: false, errorCode: 'FLOW_STATUS_FAILED', stage: 'bridge', error: err.message }));
         return true;
       }
       if (bridgeAction === 'FLOW_WEB_SUBMIT') {
