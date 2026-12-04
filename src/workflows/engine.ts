@@ -306,7 +306,7 @@ export class WorkflowEngine {
           ) {
             if (isTransientPollTimeout(busyRes)) busyTimeoutRetries += 1;
             else busyTimeoutRetries = 0;
-            await new Promise(resolve => setTimeout(resolve, 3000));
+            await new Promise(resolve => setTimeout(resolve, 5000));
             const nextHandle = busyRes.executionHandle || res.executionHandle;
             if (!hasValidFlowHandle(nextHandle)) {
               throw new Error('FLOW_BUSY_HANDLE_MISSING: Flow lost the active task result handle while it was being reconciled. Inspect the Flow tab before retrying.');
@@ -360,7 +360,7 @@ export class WorkflowEngine {
           }
           if (isTransientPollTimeout(res)) pollTimeoutRetries += 1;
           else pollTimeoutRetries = 0;
-          await new Promise(resolve=>setTimeout(resolve,3000));
+          await new Promise(resolve=>setTimeout(resolve,5000));
           res=await adapter.getJobStatus(res.executionHandle);
         }
         if (!res.success || res.state!=='completed' || !res.outputs || res.outputs.length === 0) {
@@ -480,7 +480,7 @@ export class WorkflowEngine {
               ctx.onNodeUpdate?.(cfg.nodeId || 'muse', 'running', undefined, undefined, `Muse đang xử lý: ${museStage.replace(/_/g, ' ')}`);
             }
           }
-          await new Promise(resolve => setTimeout(resolve, isTransientMuseReconnect(res) ? 5000 : 3000));
+          await new Promise(resolve => setTimeout(resolve, 5000));
           res = await adapter.getJobStatus(res.executionHandle);
         }
         if (!res.success || res.state !== 'completed' || !res.outputs || res.outputs.length === 0) {

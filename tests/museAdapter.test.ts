@@ -106,6 +106,149 @@ it('MuseAdapter reports Spark 1.3 capabilities and polls running job to completi
   expect(pollRes.outputs?.[0]?.url).toBe('https://cdn.muse.ai/out.mp4');
 });
 
+it('retries Muse reference readback only when the first attempt failed before sending', async () => {
+  vi.useFakeTimers();
+  let attempts = 0;
+  const sendMessage = vi.fn().mockImplementation(async (_tabId: number, msg: any) => {
+    if (msg.action === 'CHECK_MUSE_STATUS') return { ready: true, authenticated: true };
+    if (msg.action === 'SUBMIT_MUSE_PROMPT') {
+      attempts += 1;
+      if (attempts === 1) {
+        return { success: false, state: 'needs_user_action', errorCode: 'MUSE_REFERENCE_ATTACH_READBACK_MISMATCH' };
+      }
+      return { success: true, state: 'running', executionHandle: { tabId: 42, jobId: 'retry', itemId: 'item', resultIdentifier: 'result' } };
+    }
+    return {};
+  });
+  vi.stubGlobal('chrome', {
+    tabs: {
+      query: vi.fn().mockResolvedValue([{ id: 42, active: true, url: 'https://muse.ai/thread/new' }]),
+      sendMessage,
+    },
+  });
+  try {
+    const pending = new MuseAdapter().submit({
+      jobId: 'retry', itemId: 'item', prompt: 'make video', mediaType: 'Video', model: 'spark-1.3',
+      refMedia: [{ base64: 'AQID', mimeType: 'image/png', name: 'reference.png' }],
+    });
+    await vi.runAllTimersAsync();
+    expect(await pending).toMatchObject({ success: true, state: 'running' });
+    expect(attempts).toBe(2);
+    expect(sendMessage.mock.calls.at(-1)?.[1]?.payload).toMatchObject({ retryAfterReadback: true });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('does not retry Muse when reference failure may have happened after sending', async () => {
+  let attempts = 0;
+  const handle = { tabId: 42, jobId: 'uncertain', itemId: 'item', resultIdentifier: 'maybe-running' };
+  const sendMessage = vi.fn().mockImplementation(async (_tabId: number, msg: any) => {
+    if (msg.action === 'CHECK_MUSE_STATUS') return { ready: true, authenticated: true };
+    if (msg.action === 'SUBMIT_MUSE_PROMPT') {
+      attempts += 1;
+      return { success: false, state: 'needs_reconciliation', errorCode: 'MUSE_REFERENCE_ATTACH_READBACK_MISMATCH', executionHandle: handle };
+    }
+    return {};
+  });
+  vi.stubGlobal('chrome', {
+    tabs: {
+      query: vi.fn().mockResolvedValue([{ id: 42, active: true, url: 'https://muse.ai/thread/new' }]),
+      sendMessage,
+    },
+  });
+  const result = await new MuseAdapter().submit({
+    jobId: 'uncertain', itemId: 'item', prompt: 'make video', mediaType: 'Video', model: 'spark-1.3',
+    refMedia: [{ base64: 'AQID', mimeType: 'image/png', name: 'reference.png' }],
+  });
+  expect(result).toMatchObject({ success: false, state: 'needs_reconciliation', errorCode: 'MUSE_REFERENCE_ATTACH_READBACK_MISMATCH' });
+  expect(attempts).toBe(1);
+});
+
+it('waits for Muse reference thumbnails to render before reporting readback failure', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.resetModules();
+    let listener: any;
+    vi.stubGlobal('chrome', {
+      runtime: {
+        onMessage: { addListener: (fn: any) => { listener = fn; }, removeListener: vi.fn() },
+        sendMessage: vi.fn().mockResolvedValue({ success: true }),
+      },
+    });
+    class MockDataTransfer {
+      entries: File[] = [];
+      items = { add: (file: File) => this.entries.push(file) };
+      get files() { return this.entries as any; }
+    }
+    vi.stubGlobal('DataTransfer', MockDataTransfer);
+    Object.defineProperty(window, 'location', { value: { hostname: 'muse.ai', pathname: '/thread/new' }, configurable: true });
+    document.body.innerHTML = '<form><div role="log"></div><input type="file"><textarea aria-label="Nhắn tin"></textarea><button aria-label="Gửi">Send</button></form>';
+    const form = document.querySelector('form')!;
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    let attachedFiles: File[] = [];
+    Object.defineProperty(input, 'files', {
+      configurable: true,
+      get: () => attachedFiles,
+      set: (files: File[]) => { attachedFiles = Array.from(files || []); },
+    });
+    input.addEventListener('change', () => {
+      attachedFiles = [];
+      setTimeout(() => {
+        const preview = document.createElement('img');
+        preview.alt = 'reference.png';
+        preview.src = 'blob:https://muse.ai/reference';
+        form.insertBefore(preview, document.querySelector('textarea'));
+      }, 1500);
+    });
+    const editor = document.querySelector<HTMLTextAreaElement>('textarea')!;
+    document.querySelector('button')!.addEventListener('click', () => {
+      document.querySelector('[role="log"]')!.textContent = 'make macro video';
+      editor.value = '';
+    });
+    const { handleContentMessage: submitMuseMessage } = await import('../src/content/index');
+    const response = new Promise<any>(resolve => submitMuseMessage({
+      action: 'SUBMIT_MUSE_PROMPT',
+      payload: {
+        tabId: 42, jobId: 'delayed-preview', itemId: 'draft', prompt: 'make macro video', mediaType: 'Video',
+        refMedia: [{ base64: 'AQID', mimeType: 'image/png', name: 'reference.png' }],
+      },
+    }, {}, resolve));
+    await vi.runAllTimersAsync();
+    expect(await response).toMatchObject({ success: true, state: 'running' });
+    expect(document.querySelector('img[alt="reference.png"]')).not.toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('checks a running Muse node every five seconds', async () => {
+  vi.useFakeTimers();
+  const muse = providerRegistry.get('muse');
+  const handle = { tabId: 42, jobId: 'interval', itemId: 'item', resultIdentifier: 'result' };
+  const submitSpy = vi.spyOn(muse, 'submit').mockResolvedValue({ success: true, state: 'running', executionHandle: handle });
+  const pollSpy = vi.spyOn(muse, 'getJobStatus').mockResolvedValue({
+    success: true, state: 'completed', outputs: [{ id: 'result', url: 'https://cdn.muse.ai/final.mp4', mimeType: 'video/mp4' }],
+  });
+  try {
+    const wf: any = {
+      id: 'wf-muse-interval', name: 'Muse interval', version: 1,
+      nodes: [{ id: 'm1', type: 'universal', position: { x: 0, y: 0 }, data: { type: 'muse', label: 'Muse', enabled: true, config: { prompt: 'make video', mediaType: 'Video', nodeId: 'm1' } } }],
+      edges: [],
+    };
+    const execution = WorkflowEngine.execute(wf);
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(pollSpy).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await execution;
+    expect(pollSpy).toHaveBeenCalledTimes(1);
+  } finally {
+    submitSpy.mockRestore();
+    pollSpy.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
 it('WorkflowEngine executes muse node with 2 upstream Flow images and Prompt 7 through polling', async () => {
   vi.useFakeTimers();
   const muse = providerRegistry.get('muse');

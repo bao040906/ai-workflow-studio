@@ -246,10 +246,29 @@ export class MuseAdapter extends BaseAdapter {
           };
         }
       }
-      const res = await chrome.tabs.sendMessage(tabId, {
+      const submitPayload = {
+        ...request,
+        tabId,
+        refMedia: wireRefs,
+      };
+      let res = await chrome.tabs.sendMessage(tabId, {
         action: 'SUBMIT_MUSE_PROMPT',
-        payload: { ...request, tabId, refMedia: wireRefs },
+        payload: submitPayload,
       });
+      // A reference readback failure is safe to retry only when the content script
+      // confirms it happened before the send control was clicked. Never repeat an
+      // ambiguous/accepted submission, which could create a duplicate Muse task.
+      if (
+        res?.errorCode === 'MUSE_REFERENCE_ATTACH_READBACK_MISMATCH' &&
+        res?.state === 'needs_user_action' &&
+        !res?.executionHandle
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+        res = await chrome.tabs.sendMessage(tabId, {
+          action: 'SUBMIT_MUSE_PROMPT',
+          payload: { ...submitPayload, retryAfterReadback: true },
+        });
+      }
       if (res?.success && res?.executionHandle) {
         return { success: true, state: 'running', executionHandle: res.executionHandle, outputs: res.outputs };
       }

@@ -856,28 +856,48 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
             editor.dispatchEvent(new Event('change', { bubbles: true }));
           };
           const mediaNames = refs.map((ref: any, i: number) => String(ref?.name || `ref-${i + 1}.png`));
-          const attachedRefs = () => {
+          const inputFilesMatch = () => {
             if (!refs.length) return true;
             const input = document.querySelector<HTMLInputElement>('input[type="file"]');
             const files = Array.from(input?.files || []);
-            const fileMatches = files.length === refs.length && refs.every((ref: any, i: number) => {
+            return files.length === refs.length && refs.every((ref: any, i: number) => {
               const expectedName = mediaNames[i];
               const expectedType = String(ref?.mimeType || 'image/png').toLowerCase();
               const expectedSize = Math.floor((String(ref?.base64 || '').length * 3) / 4) - (String(ref?.base64 || '').endsWith('==') ? 2 : String(ref?.base64 || '').endsWith('=') ? 1 : 0);
               const file = files[i];
               return file.name === expectedName && file.type.toLowerCase() === expectedType && file.size === expectedSize;
             });
-            if (fileMatches) return true;
+          };
+          const visibleReferencePreviewsMatch = () => {
+            if (!refs.length) return true;
 
             // Some Muse builds clear input.files after upload and render a thumbnail chip instead.
             let scope: Element | null = editor.closest('form') || editor.parentElement;
-            for (let depth = 0; scope && depth < 5; depth++, scope = scope.parentElement) {
+            for (let depth = 0; scope && depth < 12; depth++, scope = scope.parentElement) {
               const text = (scope as HTMLElement).innerText || '';
               const named = mediaNames.filter((name: string) => text.includes(name)).length;
-              const previews = scope.querySelectorAll('img[src^="blob:"], img[src^="data:image/"]').length;
-              if (named >= refs.length || previews >= refs.length) return true;
+              const previews = Array.from(scope.querySelectorAll<HTMLImageElement>('img[src^="blob:"], img[src^="data:image/"]'));
+              const previewNames = previews.flatMap((image) => [image.alt, image.title, image.getAttribute('aria-label') || '']);
+              const allNamedPreviews = mediaNames.every((name: string) => previewNames.includes(name));
+              if (allNamedPreviews) return true;
+              if (named >= refs.length || previews.length >= refs.length) return true;
             }
             return false;
+          };
+          const attachedRefs = () => inputFilesMatch() || visibleReferencePreviewsMatch();
+          const waitForAttachedRefs = async (timeoutMs = 30_000) => {
+            const startedAt = Date.now();
+            const deadline = startedAt + timeoutMs;
+            while (Date.now() < deadline) {
+              // Prefer the actual composer thumbnails: Muse can clear input.files before
+              // its asynchronous upload finishes rendering those attachment chips.
+              if (visibleReferencePreviewsMatch()) return true;
+              // Some Muse layouts keep the files in the input and do not expose thumbnails.
+              // Accept that state only after giving the UI five seconds to render a preview.
+              if (Date.now() - startedAt >= 5000 && inputFilesMatch()) return true;
+              await new Promise(r => setTimeout(r, 500));
+            }
+            return attachedRefs();
           };
           const ensureReferenceMedia = async (force = false) => {
             if (!refs.length || (!force && attachedRefs())) return;
@@ -898,10 +918,11 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
             fileInput.files = dt.files;
             fileInput.dispatchEvent(new Event('input', { bubbles: true }));
             fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-            await new Promise(r => setTimeout(r, 400));
-            if (!attachedRefs()) throw Error('MUSE_REFERENCE_ATTACH_READBACK_MISMATCH');
+            if (!await waitForAttachedRefs()) throw Error('MUSE_REFERENCE_ATTACH_READBACK_MISMATCH');
           };
-          await ensureReferenceMedia(true);
+          // On the guarded pre-send retry, keep any attachment chips that Muse
+          // finished rendering after the first readback check timed out.
+          await ensureReferenceMedia(payload?.retryAfterReadback !== true);
           writePrompt();
           await new Promise(r => setTimeout(r, 150));
           if (readEditor() !== prompt) throw Error('MUSE_PROMPT_READBACK_MISMATCH');

@@ -217,6 +217,7 @@ it('marks Flow node failed and skips downstream when output URL/MIME is invalid'
 });
 
 it('reconciles FLOW_PROJECT_BUSY by polling the prior handle and submits once when prior finishes',async()=>{
+ vi.useFakeTimers();
  const {WorkflowEngine}=await import('../src/workflows/engine');
  const {providerRegistry}=await import('../src/providers/registry');
  const adapter=providerRegistry.get('flow');
@@ -235,12 +236,14 @@ it('reconciles FLOW_PROJECT_BUSY by polling the prior handle and submits once wh
    state:'completed',
    outputs:[{id:'out-1',url:'https://flow.google.com/asb/new-ok.png',mimeType:'image/png'}],
   });
- const pollSpy=vi.spyOn(adapter,'getJobStatus').mockResolvedValueOnce({
+ const pollSpy=vi.spyOn(adapter,'getJobStatus')
+  .mockResolvedValueOnce({success:true,state:'running',executionHandle:priorHandle})
+  .mockResolvedValueOnce({
   success:true,
   state:'completed',
   outputs:[{id:'prev-out',url:'https://flow.google.com/asb/prev.png',mimeType:'image/png'}],
   executionHandle:priorHandle,
- });
+  });
  try{
   const wf:any={
    id:'wf-busy-ok',name:'Busy Reconcile OK',version:1,
@@ -248,11 +251,18 @@ it('reconciles FLOW_PROJECT_BUSY by polling the prior handle and submits once wh
    edges:[],
   };
   const statuses:Record<string,string>={};
-  await WorkflowEngine.execute(wf,(id,st)=>{statuses[id]=st;});
+  const execution=WorkflowEngine.execute(wf,(id,st)=>{statuses[id]=st;});
+  await vi.advanceTimersByTimeAsync(0);
+  expect(pollSpy).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(4999);
+  expect(pollSpy).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  await execution;
+  expect(pollSpy).toHaveBeenCalledTimes(2);
   expect(pollSpy).toHaveBeenCalledWith(priorHandle);
   expect(submitSpy).toHaveBeenCalledTimes(2);
   expect(statuses.n1).toBe('completed');
- }finally{submitSpy.mockRestore();pollSpy.mockRestore();}
+ }finally{submitSpy.mockRestore();pollSpy.mockRestore();vi.useRealTimers();}
 });
 
 it('does not resubmit when FLOW_PROJECT_BUSY prior task remains needs_reconciliation',async()=>{

@@ -1193,26 +1193,42 @@
               editor.dispatchEvent(new Event("change", { bubbles: true }));
             };
             const mediaNames = refs.map((ref, i) => String(ref?.name || `ref-${i + 1}.png`));
-            const attachedRefs = () => {
+            const inputFilesMatch = () => {
               if (!refs.length) return true;
               const input = document.querySelector('input[type="file"]');
               const files = Array.from(input?.files || []);
-              const fileMatches = files.length === refs.length && refs.every((ref, i) => {
+              return files.length === refs.length && refs.every((ref, i) => {
                 const expectedName = mediaNames[i];
                 const expectedType = String(ref?.mimeType || "image/png").toLowerCase();
                 const expectedSize = Math.floor(String(ref?.base64 || "").length * 3 / 4) - (String(ref?.base64 || "").endsWith("==") ? 2 : String(ref?.base64 || "").endsWith("=") ? 1 : 0);
                 const file = files[i];
                 return file.name === expectedName && file.type.toLowerCase() === expectedType && file.size === expectedSize;
               });
-              if (fileMatches) return true;
+            };
+            const visibleReferencePreviewsMatch = () => {
+              if (!refs.length) return true;
               let scope = editor.closest("form") || editor.parentElement;
-              for (let depth = 0; scope && depth < 5; depth++, scope = scope.parentElement) {
+              for (let depth = 0; scope && depth < 12; depth++, scope = scope.parentElement) {
                 const text2 = scope.innerText || "";
                 const named = mediaNames.filter((name) => text2.includes(name)).length;
-                const previews = scope.querySelectorAll('img[src^="blob:"], img[src^="data:image/"]').length;
-                if (named >= refs.length || previews >= refs.length) return true;
+                const previews = Array.from(scope.querySelectorAll('img[src^="blob:"], img[src^="data:image/"]'));
+                const previewNames = previews.flatMap((image) => [image.alt, image.title, image.getAttribute("aria-label") || ""]);
+                const allNamedPreviews = mediaNames.every((name) => previewNames.includes(name));
+                if (allNamedPreviews) return true;
+                if (named >= refs.length || previews.length >= refs.length) return true;
               }
               return false;
+            };
+            const attachedRefs = () => inputFilesMatch() || visibleReferencePreviewsMatch();
+            const waitForAttachedRefs = async (timeoutMs = 3e4) => {
+              const startedAt = Date.now();
+              const deadline = startedAt + timeoutMs;
+              while (Date.now() < deadline) {
+                if (visibleReferencePreviewsMatch()) return true;
+                if (Date.now() - startedAt >= 5e3 && inputFilesMatch()) return true;
+                await new Promise((r) => setTimeout(r, 500));
+              }
+              return attachedRefs();
             };
             const ensureReferenceMedia = async (force = false) => {
               if (!refs.length || !force && attachedRefs()) return;
@@ -1233,10 +1249,9 @@
               fileInput.files = dt.files;
               fileInput.dispatchEvent(new Event("input", { bubbles: true }));
               fileInput.dispatchEvent(new Event("change", { bubbles: true }));
-              await new Promise((r) => setTimeout(r, 400));
-              if (!attachedRefs()) throw Error("MUSE_REFERENCE_ATTACH_READBACK_MISMATCH");
+              if (!await waitForAttachedRefs()) throw Error("MUSE_REFERENCE_ATTACH_READBACK_MISMATCH");
             };
-            await ensureReferenceMedia(true);
+            await ensureReferenceMedia(payload?.retryAfterReadback !== true);
             writePrompt();
             await new Promise((r) => setTimeout(r, 150));
             if (readEditor() !== prompt) throw Error("MUSE_PROMPT_READBACK_MISMATCH");
