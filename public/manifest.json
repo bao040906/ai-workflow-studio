@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AI Workflow Studio",
   "short_name": "AI Studio",
-  "version": "1.6.67",
+  "version": "1.6.68",
   "description": "AI Workflow Studio: Advanced AI Generation, Motion Studio, and Visual Workflow Automation",
   "icons": {
     "16": "icons/icon-16.png",

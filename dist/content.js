@@ -91,7 +91,8 @@
     }
     static async configure(request) {
       this.lastConfigurationWarnings = [];
-      this.button(["\u0110i\u1EC1u ki\u1EC7n k\xEDch ho\u1EA1t c\xE0i \u0111\u1EB7t", "Settings trigger"], this.composer()).click();
+      const openTrigger = this.button(["\u0110i\u1EC1u ki\u1EC7n k\xEDch ho\u1EA1t c\xE0i \u0111\u1EB7t", "Settings trigger"], this.composer());
+      if (!this.settingsPanelOpen()) openTrigger.click();
       await this.radio(request.mediaType === "Video" ? ["Video"] : ["H\xECnh \u1EA3nh", "Image"]);
       if (request.mediaType === "Video") {
         await this.radio(request.frames ? ["Khung h\xECnh", "Frames"] : ["Th\xE0nh ph\u1EA7n", "Ingredients"]);
@@ -150,16 +151,27 @@
         }
       }
       const closeTrigger = this.button(["\u0110i\u1EC1u ki\u1EC7n k\xEDch ho\u1EA1t c\xE0i \u0111\u1EB7t", "Settings trigger"], this.composer());
-      closeTrigger.click();
+      if (this.settingsPanelOpen()) closeTrigger.click();
       await this.wait(() => !this.settingsPanelOpen(), "settings close");
       return { model: "current", ratio: request.ratio, quantity: 1, warnings: [...this.lastConfigurationWarnings] };
     }
     static settingsPanelOpen() {
-      return Array.from(document.querySelectorAll("flow-prompt-box-settings")).some((panel) => {
+      const settingsTrigger = Array.from(
+        document.querySelectorAll("flow-base-prompt-box button")
+      ).find((button) => ["\u0111i\u1EC1u ki\u1EC7n k\xEDch ho\u1EA1t c\xE0i \u0111\u1EB7t", "settings trigger"].includes(text(button).toLowerCase()));
+      const expanded = settingsTrigger?.getAttribute("aria-expanded");
+      if (expanded === "true") return true;
+      if (expanded === "false") return false;
+      const panelIsVisible = Array.from(document.querySelectorAll("flow-prompt-box-settings")).some((panel) => {
         const style = window.getComputedStyle(panel);
         const rect = panel.getBoundingClientRect();
         return !panel.hidden && panel.getAttribute("aria-hidden") !== "true" && style.display !== "none" && style.visibility !== "hidden" && rect.width > 0 && rect.height > 0;
       });
+      if (panelIsVisible) return true;
+      const radios = Array.from(document.querySelectorAll('[role="radio"]')).map((radio) => text(radio).toLowerCase());
+      const hasMediaSetting = radios.some((label) => ["image", "h\xECnh \u1EA3nh", "video"].includes(label));
+      const hasQuantitySetting = radios.some((label) => /^x1$/.test(label));
+      return hasMediaSetting && hasQuantitySetting;
     }
     static images(root = this.composer()) {
       return Array.from(root.querySelectorAll("flow-image-ingredient-chip img"));
