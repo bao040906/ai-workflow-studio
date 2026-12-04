@@ -424,6 +424,67 @@
   // src/content/index.ts
   var currentHostname = typeof window !== "undefined" ? window.location?.hostname || "" : "localhost";
   console.log("[AI Workflow Studio] Content script initialized on:", currentHostname);
+  function isMuseSendControlDisabled(control) {
+    const button = control;
+    return button.disabled === true || control.getAttribute("aria-disabled") === "true" || control.getAttribute("data-disabled") === "true" || control.getAttribute("data-state") === "disabled";
+  }
+  function isMuseSendControlVisible(control) {
+    if (!control.isConnected || control.hidden || control.getAttribute("aria-hidden") === "true") return false;
+    const style = window.getComputedStyle(control);
+    if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") return false;
+    const pageRect = document.documentElement.getBoundingClientRect();
+    const hasLayout = pageRect.width > 0 && pageRect.height > 0;
+    const rect = control.getBoundingClientRect();
+    return !hasLayout || rect.width > 0 && rect.height > 0;
+  }
+  function findMuseSendControl(editor) {
+    const roots = [];
+    for (let parent = editor.parentElement, depth = 0; parent && depth < 10; parent = parent.parentElement, depth++) {
+      roots.push(parent);
+      if (parent.matches('form, [data-testid*="composer" i], [data-testid*="prompt-input" i]')) break;
+    }
+    const controlsIn = (root) => Array.from(root.querySelectorAll('button, [role="button"], input[type="submit"]')).filter(isMuseSendControlVisible);
+    const labelOf = (control) => [
+      control.getAttribute("aria-label"),
+      control.getAttribute("title"),
+      control.getAttribute("data-testid"),
+      control.getAttribute("data-icon"),
+      control.innerText,
+      control.querySelector("svg")?.getAttribute("aria-label")
+    ].filter(Boolean).join(" ").toLowerCase();
+    const seen = /* @__PURE__ */ new Set();
+    const nearControls = roots.flatMap(controlsIn).filter((control) => !seen.has(control) && !!seen.add(control));
+    const hinted = nearControls.filter((control) => /send|submit|gửi|gởi/i.test(labelOf(control)));
+    const readyHinted = hinted.find((control) => !isMuseSendControlDisabled(control));
+    if (readyHinted) return readyHinted;
+    if (hinted.length) return hinted[0];
+    const submit = nearControls.filter((control) => control instanceof HTMLButtonElement && control.type === "submit");
+    const readySubmit = submit.find((control) => !isMuseSendControlDisabled(control));
+    if (readySubmit) return readySubmit;
+    if (submit.length) return submit[0];
+    for (const root of roots) {
+      const controls = controlsIn(root);
+      if (controls.length >= 2) {
+        return controls.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right)[0];
+      }
+    }
+    return null;
+  }
+  async function waitForMuseSendControl(editor, timeoutMs = 15e3) {
+    const deadline = Date.now() + timeoutMs;
+    let sawControl = false;
+    while (true) {
+      const control = findMuseSendControl(editor);
+      if (control) {
+        sawControl = true;
+        if (!isMuseSendControlDisabled(control)) return control;
+      }
+      if (Date.now() >= deadline) {
+        throw Error(sawControl ? "MUSE_SEND_BUTTON_DISABLED_TIMEOUT" : "MUSE_SEND_BUTTON_NOT_FOUND");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
   var GoogleFlowDOMDriver = class _GoogleFlowDOMDriver {
     static getProjectId() {
       if (typeof window === "undefined") return null;
@@ -1149,10 +1210,8 @@
             const prompt = String(payload.prompt || "");
             const readEditor = () => editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement ? editor.value : editor.textContent || "";
             if (readEditor() !== prompt) throw Error("MUSE_PROMPT_READBACK_MISMATCH");
-            const sendBtn = document.querySelector('button[type="submit"], button[aria-label*="G\u1EEDi" i], button[aria-label*="Send" i]');
-            if (!sendBtn || sendBtn.disabled || sendBtn.getAttribute("aria-disabled") === "true") {
-              throw Error("MUSE_SEND_BUTTON_UNAVAILABLE");
-            }
+            const sendBtn = await waitForMuseSendControl(editor);
+            if (!sendBtn.isConnected || isMuseSendControlDisabled(sendBtn)) throw Error("MUSE_SEND_BUTTON_NOT_READY");
             const originalThread = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
             sendBtn.click();
             const accepted = () => {

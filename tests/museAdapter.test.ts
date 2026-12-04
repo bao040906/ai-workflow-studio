@@ -377,6 +377,30 @@ it('does not report Muse running when Send leaves the prompt in the composer', a
   }
 });
 
+it('finds Muse’s unlabeled icon send control and waits for attachment processing to finish', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.resetModules();
+    vi.stubGlobal('chrome', { runtime: { onMessage: { addListener: vi.fn(), removeListener: vi.fn() }, sendMessage: vi.fn() } });
+    Object.defineProperty(window, 'location', { value: { hostname: 'muse.ai', pathname: '/thread/new' }, configurable: true });
+    document.body.innerHTML = '<div role="log"></div><form><textarea aria-label="Nhắn tin"></textarea><div><button type="button" aria-label="Voice input">Mic</button><button type="button" aria-disabled="true"><svg></svg></button></div></form>';
+    const [voiceButton, sendButton] = Array.from(document.querySelectorAll<HTMLElement>('form button'));
+    Object.defineProperty(voiceButton, 'getBoundingClientRect', { value: () => ({ right: 40, width: 20, height: 20 }) });
+    Object.defineProperty(sendButton, 'getBoundingClientRect', { value: () => ({ right: 200, width: 36, height: 36 }) });
+    sendButton.addEventListener('click', () => { document.querySelector('[role="log"]')!.textContent = 'make video'; });
+    setTimeout(() => sendButton.removeAttribute('aria-disabled'), 500);
+
+    const { handleContentMessage: submitMuseMessage } = await import('../src/content/index');
+    const response = new Promise<any>(resolve => submitMuseMessage({
+      action: 'SUBMIT_MUSE_PROMPT', payload: { tabId: 42, jobId: 'icon-send', itemId: 'draft', prompt: 'make video', mediaType: 'Video' },
+    }, {}, resolve));
+    await vi.runAllTimersAsync();
+    expect(await response).toMatchObject({ success: true, state: 'running' });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('navigates Muse tab from an old thread to /thread/new before submitting, and aborts if not signed in', async () => {
   let tabUrl = 'https://muse.ai/thread/old-123';
   const update = vi.fn().mockImplementation(async (_id: number, patch: any) => {
