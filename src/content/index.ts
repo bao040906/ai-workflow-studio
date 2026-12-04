@@ -833,63 +833,126 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
 
       (async () => {
         let submitted = false;
+        let sendAttempted = false;
         try {
-          if (Array.isArray(payload.refMedia) && payload.refMedia.length > 0) {
+          const prompt = String(payload.prompt || '');
+          const refs = Array.isArray(payload.refMedia) ? payload.refMedia : [];
+          const readEditor = () => editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement
+            ? editor.value : editor.textContent || '';
+          const writePrompt = () => {
+            editor.focus();
+            if (editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement) {
+              // React-controlled composers ignore a plain .value assignment on some renders.
+              const setter = Object.getOwnPropertyDescriptor(
+                editor instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype,
+                'value',
+              )?.set;
+              if (!setter) throw Error('MUSE_COMPOSER_SETTER_MISSING');
+              setter.call(editor, prompt);
+            } else {
+              editor.textContent = prompt;
+            }
+            editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: prompt }));
+            editor.dispatchEvent(new Event('change', { bubbles: true }));
+          };
+          const mediaNames = refs.map((ref: any, i: number) => String(ref?.name || `ref-${i + 1}.png`));
+          const attachedRefs = () => {
+            if (!refs.length) return true;
+            const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+            const files = Array.from(input?.files || []);
+            const fileMatches = files.length === refs.length && refs.every((ref: any, i: number) => {
+              const expectedName = mediaNames[i];
+              const expectedType = String(ref?.mimeType || 'image/png').toLowerCase();
+              const expectedSize = Math.floor((String(ref?.base64 || '').length * 3) / 4) - (String(ref?.base64 || '').endsWith('==') ? 2 : String(ref?.base64 || '').endsWith('=') ? 1 : 0);
+              const file = files[i];
+              return file.name === expectedName && file.type.toLowerCase() === expectedType && file.size === expectedSize;
+            });
+            if (fileMatches) return true;
+
+            // Some Muse builds clear input.files after upload and render a thumbnail chip instead.
+            let scope: Element | null = editor.closest('form') || editor.parentElement;
+            for (let depth = 0; scope && depth < 5; depth++, scope = scope.parentElement) {
+              const text = (scope as HTMLElement).innerText || '';
+              const named = mediaNames.filter((name: string) => text.includes(name)).length;
+              const previews = scope.querySelectorAll('img[src^="blob:"], img[src^="data:image/"]').length;
+              if (named >= refs.length || previews >= refs.length) return true;
+            }
+            return false;
+          };
+          const ensureReferenceMedia = async (force = false) => {
+            if (!refs.length || (!force && attachedRefs())) return;
             const fileInput = document.querySelector<HTMLInputElement>('input[type="file"]');
             if (!fileInput) throw Error('MUSE_FILE_INPUT_NOT_FOUND');
             const dt = new DataTransfer();
-            for (let i = 0; i < payload.refMedia.length; i++) {
-              const ref = payload.refMedia[i];
+            for (let i = 0; i < refs.length; i++) {
+              const ref = refs[i];
               if (!ref?.base64) throw Error(`MUSE_REFERENCE_BYTES_MISSING: ref ${i + 1}`);
               const bin = atob(ref.base64);
               const bytes = new Uint8Array(bin.length);
               for (let j = 0; j < bin.length; j++) bytes[j] = bin.charCodeAt(j);
-              dt.items.add(new File([bytes], ref.name || `ref-${i + 1}.png`, { type: ref.mimeType || 'image/png' }));
+              dt.items.add(new File([bytes], mediaNames[i], { type: ref.mimeType || 'image/png' }));
             }
-            if (dt.files.length !== payload.refMedia.length) {
-              throw Error(`MUSE_REFERENCE_COUNT_MISMATCH: expected ${payload.refMedia.length}, attached ${dt.files.length}`);
+            if (dt.files.length !== refs.length) {
+              throw Error(`MUSE_REFERENCE_COUNT_MISMATCH: expected ${refs.length}, attached ${dt.files.length}`);
             }
             fileInput.files = dt.files;
+            fileInput.dispatchEvent(new Event('input', { bubbles: true }));
             fileInput.dispatchEvent(new Event('change', { bubbles: true }));
             await new Promise(r => setTimeout(r, 400));
-          }
-          if (editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement) {
-            editor.focus();
-            // React-controlled composers ignore a plain .value assignment on some renders.
-            const setter = Object.getOwnPropertyDescriptor(
-              editor instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype,
-              'value',
-            )?.set;
-            if (!setter) throw Error('MUSE_COMPOSER_SETTER_MISSING');
-            setter.call(editor, payload.prompt || '');
-            editor.dispatchEvent(new Event('input', { bubbles: true }));
-          } else {
-            editor.focus();
-            editor.textContent = payload.prompt || '';
-            editor.dispatchEvent(new Event('input', { bubbles: true }));
-          }
+            if (!attachedRefs()) throw Error('MUSE_REFERENCE_ATTACH_READBACK_MISMATCH');
+          };
+          await ensureReferenceMedia(true);
+          writePrompt();
           await new Promise(r => setTimeout(r, 150));
-          const prompt = String(payload.prompt || '');
-          const readEditor = () => editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement
-            ? editor.value : editor.textContent || '';
           if (readEditor() !== prompt) throw Error('MUSE_PROMPT_READBACK_MISMATCH');
-          const sendBtn = await waitForMuseSendControl(editor);
-          if (!sendBtn.isConnected || isMuseSendControlDisabled(sendBtn)) throw Error('MUSE_SEND_BUTTON_NOT_READY');
           const originalThread = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
-          sendBtn.click();
+          const chatNodes = () => Array.from(document.querySelectorAll<HTMLElement>(
+            '[role="log"], [aria-label="Tin nhắn chat"], [aria-label*="message" i], article',
+          )).filter(node => node !== editor);
+          const promptOccurrences = () => prompt.length ? chatNodes().reduce((count, node) => {
+            const text = node.innerText || node.textContent || '';
+            const needle = prompt.slice(0, 120);
+            let index = 0;
+            let matches = 0;
+            while ((index = text.indexOf(needle, index)) !== -1) { matches++; index += needle.length; }
+            return count + matches;
+          }, 0) : 0;
+          const baselinePromptCount = promptOccurrences();
           const accepted = () => {
             const thread = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
             if (thread && thread !== 'new' && thread !== originalThread) return true;
-            const chat = document.querySelector('[role="log"], [aria-label="Tin nhắn chat"]');
-            return !!(chat && prompt.length > 0 && (chat as HTMLElement).innerText?.includes(prompt.slice(0, 120)));
+            return promptOccurrences() > baselinePromptCount;
           };
-          if (!accepted()) {
-            await new Promise<void>((resolve, reject) => {
-              const timeout = setTimeout(() => { clearInterval(interval); reject(Error('MUSE_SUBMIT_NOT_ACCEPTED')); }, 15_000);
-              const interval = setInterval(() => {
-                if (accepted()) { clearTimeout(timeout); clearInterval(interval); resolve(); }
-              }, 200);
-            });
+          const waitForAcceptance = async () => {
+            const deadline = Date.now() + 15_000;
+            while (Date.now() < deadline) {
+              if (accepted()) return true;
+              await new Promise(r => setTimeout(r, 200));
+            }
+            return accepted();
+          };
+          const sendCurrentDraft = async () => {
+            const sendBtn = await waitForMuseSendControl(editor);
+            if (!sendBtn.isConnected || isMuseSendControlDisabled(sendBtn)) throw Error('MUSE_SEND_BUTTON_NOT_READY');
+            sendAttempted = true;
+            sendBtn.click();
+            return waitForAcceptance();
+          };
+          let wasAccepted = await sendCurrentDraft();
+          if (!wasAccepted) {
+            await new Promise(r => setTimeout(r, 500));
+            wasAccepted = accepted();
+          }
+          if (!wasAccepted) {
+            // Re-read the live composer after the first send. Muse can clear the prompt or
+            // file input even when it did not create a task, so restore missing fields once.
+            if (!attachedRefs()) await ensureReferenceMedia();
+            if (readEditor() !== prompt) writePrompt();
+            await new Promise(r => setTimeout(r, 150));
+            if (readEditor() !== prompt) throw Error('MUSE_PROMPT_READBACK_MISMATCH');
+            if (!attachedRefs()) throw Error('MUSE_REFERENCE_ATTACH_READBACK_MISMATCH');
+            wasAccepted = await sendCurrentDraft();
+            if (!wasAccepted) throw Error('MUSE_SUBMIT_RETRY_NOT_ACCEPTED: prompt and reference media were verified and one retry was sent, but Muse showed no acceptance signal.');
           }
           const threadId = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
           submitted = true;
@@ -899,17 +962,18 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
             executionHandle: threadId && threadId !== 'new' ? { ...handle, threadId } : handle,
           });
         } catch (err: any) {
-          if (!submitted) {
+          const uncertain = submitted || sendAttempted;
+          if (!uncertain) {
             activeMuseTask = null;
             preSubmitSnapshots.delete(resultIdentifier);
             requests.delete(resultIdentifier);
           }
           sendResponse({
             success: false,
-            state: submitted ? 'needs_reconciliation' : 'needs_user_action',
-            errorCode: submitted ? 'MUSE_SUBMISSION_UNCERTAIN' : (String(err?.message || '').match(/\b([A-Z][A-Z0-9_]{3,})\b/)?.[1] || 'MUSE_SUBMIT_FAILED'),
+            state: uncertain ? 'needs_reconciliation' : 'needs_user_action',
+            errorCode: uncertain ? (String(err?.message || '').match(/\b(MUSE_[A-Z0-9_]+)\b/)?.[1] || 'MUSE_SUBMISSION_UNCERTAIN') : (String(err?.message || '').match(/\b([A-Z][A-Z0-9_]{3,})\b/)?.[1] || 'MUSE_SUBMIT_FAILED'),
             error: err?.message || String(err),
-            executionHandle: submitted ? handle : undefined,
+            executionHandle: uncertain ? handle : undefined,
           });
         }
       })();

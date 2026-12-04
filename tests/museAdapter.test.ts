@@ -365,13 +365,75 @@ it('does not report Muse running when Send leaves the prompt in the composer', a
     });
     Object.defineProperty(window, 'location', { value: { hostname: 'muse.ai', pathname: '/thread/new' }, configurable: true });
     document.body.innerHTML = '<div role="log"></div><textarea aria-label="Nhắn tin"></textarea><button aria-label="Gửi">Send</button>';
+    const send = document.querySelector('button')!;
+    const click = vi.fn();
+    send.addEventListener('click', click);
     await import('../src/content/index');
     const response = new Promise<any>(resolve => listener({
       action: 'SUBMIT_MUSE_PROMPT', payload: { tabId: 42, jobId: 'stuck', itemId: 'draft', prompt: 'make video', mediaType: 'Video' },
     }, {}, resolve));
     await vi.runAllTimersAsync();
-    expect(await response).toMatchObject({ success: false, state: 'needs_user_action', errorCode: 'MUSE_SUBMIT_NOT_ACCEPTED' });
+    expect(await response).toMatchObject({ success: false, state: 'needs_reconciliation', errorCode: 'MUSE_SUBMIT_RETRY_NOT_ACCEPTED' });
+    expect(click).toHaveBeenCalledTimes(2);
     expect((document.querySelector('textarea') as HTMLTextAreaElement).value).toBe('make video');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('restores a missing Muse prompt and reference image before one retry', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.resetModules();
+    let listener: any;
+    vi.stubGlobal('chrome', {
+      runtime: {
+        onMessage: { addListener: (fn: any) => { listener = fn; }, removeListener: vi.fn() },
+        sendMessage: vi.fn().mockResolvedValue({ success: true }),
+      },
+    });
+    class MockDataTransfer {
+      entries: File[] = [];
+      items = { add: (file: File) => this.entries.push(file) };
+      get files() { return this.entries as any; }
+    }
+    vi.stubGlobal('DataTransfer', MockDataTransfer);
+    Object.defineProperty(window, 'location', { value: { hostname: 'muse.ai', pathname: '/thread/new' }, configurable: true });
+    document.body.innerHTML = '<form><div role="log"></div><input type="file"><textarea aria-label="Nhắn tin"></textarea><button aria-label="Gửi">Send</button></form>';
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+    let attachedFiles: File[] = [];
+    Object.defineProperty(input, 'files', {
+      configurable: true,
+      get: () => attachedFiles,
+      set: (files: File[]) => { attachedFiles = Array.from(files || []); },
+    });
+    let clicks = 0;
+    const editor = document.querySelector<HTMLTextAreaElement>('textarea')!;
+    const log = document.querySelector<HTMLElement>('[role="log"]')!;
+    document.querySelector('button')!.addEventListener('click', () => {
+      clicks++;
+      if (clicks === 1) {
+        editor.value = '';
+        attachedFiles = [];
+        return;
+      }
+      log.textContent = 'make macro video';
+      editor.value = '';
+    });
+    await import('../src/content/index');
+    const response = new Promise<any>(resolve => listener({
+      action: 'SUBMIT_MUSE_PROMPT',
+      payload: {
+        tabId: 42, jobId: 'retry-missing', itemId: 'draft', prompt: 'make macro video', mediaType: 'Video',
+        refMedia: [{ base64: 'AQID', mimeType: 'image/png', name: 'reference.png' }],
+      },
+    }, {}, resolve));
+    await vi.runAllTimersAsync();
+    expect(await response).toMatchObject({ success: true, state: 'running' });
+    expect(clicks).toBe(2);
+    expect(attachedFiles).toHaveLength(1);
+    expect(attachedFiles[0].name).toBe('reference.png');
+    expect(attachedFiles[0].size).toBe(3);
   } finally {
     vi.useRealTimers();
   }
