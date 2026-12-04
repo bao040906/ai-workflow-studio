@@ -1,0 +1,84 @@
+{
+  "name": "E-Commerce Multi-Angle & Video Generator",
+  "version": 1,
+  "description": "Sample ready-to-run demo workflow combining Text prompt, AI Agent enhancement, Google Flow Video, and Output terminal.",
+  "nodes": [
+    {
+      "id": "node_prompt",
+      "type": "universal",
+      "position": { "x": 60, "y": 140 },
+      "data": {
+        "label": "Prompt Source",
+        "type": "text",
+        "slug": "product_prompt",
+        "enabled": true,
+        "config": {
+          "text": "Luxury chronograph sports watch on dark obsidian stone, water droplets"
+        }
+      }
+    },
+    {
+      "id": "node_agent",
+      "type": "universal",
+      "position": { "x": 380, "y": 120 },
+      "data": {
+        "label": "AI Prompt Enhancer",
+        "type": "ai_agent",
+        "slug": "enhanced_prompt",
+        "enabled": true,
+        "config": {
+          "useAi": true,
+          "task": "enhance"
+        }
+      }
+    },
+    {
+      "id": "node_generator",
+      "type": "universal",
+      "position": { "x": 720, "y": 100 },
+      "data": {
+        "label": "Flow Video Generator",
+        "type": "flow_generate",
+        "slug": "hero_video",
+        "enabled": true,
+        "config": {
+          "mediaType": "Video",
+          "model": "veo-2",
+          "ratio": "16:9",
+          "duration": "5s"
+        }
+      }
+    },
+    {
+      "id": "node_output",
+      "type": "universal",
+      "position": { "x": 1050, "y": 140 },
+      "data": {
+        "label": "Final Output Terminal",
+        "type": "output",
+        "enabled": true,
+        "config": {}
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_p_to_a",
+      "source": "node_prompt",
+      "target": "node_agent",
+      "targetHandle": "input"
+    },
+    {
+      "id": "e_a_to_g",
+      "source": "node_agent",
+      "target": "node_generator",
+      "targetHandle": "prompt"
+    },
+    {
+      "id": "e_g_to_o",
+      "source": "node_generator",
+      "target": "node_output",
+      "targetHandle": "input"
+    }
+  ]
+}

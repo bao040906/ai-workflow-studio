@@ -1,0 +1,31 @@
+AI Workflow Studio 1.0.3 — Kiểm tra Google Flow thực tế
+Ngày: 30/11/2026 (Asia/Bangkok)
+
+KẾT QUẢ TRỰC TIẾP TRÊN GOOGLE FLOW ĐÃ ĐĂNG NHẬP
+Project: https://flow.google.com/project/db300409-5cbb-42d7-9f81-07419ac70ccf
+1. Ảnh tham chiếu: upload ảnh vòng tròn đỏ nền xám qua file chooser, thêm vào prompt, tạo ảnh thành công bằng Nano Banana 2.1 (x1, 16:9). Ô kết quả: AIWS reference test circle. Giao diện hiển thị chi phí 0 credits.
+2. Frame đầu/cuối: chọn Video > Khung hình; ảnh đầu vòng tròn đỏ, ảnh cuối vòng tròn xanh. Tạo video thành công (x1, 720p, 8 giây); ô kết quả: Circle changing color. Giao diện hiển thị chi phí 24 credits trước submit; đây không phải đối soát hóa đơn.
+3. Tải bản gốc bằng giao diện Flow và đo trực tiếp file MP4 trong trình duyệt: 1.927.262 bytes, 1280x720, 8,042667 giây. Mẫu tại 0,1 giây có pixel tâm RGBA [245,4,1,255]; tại 7,892667 giây là [2,5,237,255]. Như vậy video thực tế bắt đầu đỏ và kết thúc xanh theo hai ảnh đầu vào.
+
+PHẠM VI BẰNG CHỨNG
+Các thao tác tạo media ở trên được thực hiện trực tiếp bằng điều khiển giao diện Flow thông thường. Đây KHÔNG PHẢI kiểm thử end-to-end được khởi chạy từ Side Panel AI Workflow Studio. Công cụ điều khiển hiện chặn trang chrome-extension:// nên chưa thể xác nhận toàn bộ dây chuyền Side Panel -> background -> upload helper -> Flow trên bản cài thực. TobyFlow đang hoạt động cũng can thiệp thao tác tải gốc; không quy kết thao tác tải này cho AI Workflow Studio.
+
+SỬA TỪ QUAN SÁT THỰC TẾ
+- Giữ liên kết với chính DOM tile đã xuất hiện sau submit, kể cả khi Flow tự đổi tên tile sau khi hoàn tất. Không nhận ảnh tham chiếu hay tile cũ làm kết quả.
+- Video ở giao diện Flow hiện tại hiển thị thumbnail và player không có video.src công khai trong DOM. Thumbnail không được báo là video thành công.
+- Khi phát hiện video tile nhưng không đọc được URL video, báo needs_user_action/FLOW_VIDEO_MANUAL_EXPORT_REQUIRED: kiểm tra tiến độ, sau khi hoàn tất mở tile và tải bản gốc. Không khẳng định video đã hoàn tất chỉ dựa vào thumbnail.
+- Queue dừng polling và hiển thị yêu cầu thao tác này, không tự đánh dấu completed.
+
+GIỚI HẠN CÒN LẠI
+Tự xuất video trên renderer Flow này vẫn cần hoàn thiện và kiểm thử. Đường upload tự động ảnh tham chiếu/frame đã có mã và DOM fixture tests, nhưng chưa được xác nhận trên bản extension cài thực. Không tuyên bố đủ tính năng hoặc tương đương hoàn toàn TobyFlow.
+
+KIỂM TRA MÃ
+npm test: 40/40 tests passed, 11 files (bao gồm fixture/mocks, lưu bền vững và MCP HTTP integration). Các test này không thay cho kiểm thử provider live.
+npm run build: tsc, Vite và bundle content script IIFE thành công.
+Gói cài đặt: ai-workflow-studio-v1.0.3.zip, chứa bản dist (Load unpacked sau khi giải nén).
+Đã thêm flowResultTracking.test.ts và manualExportStatus.test.ts để khóa lỗi phát hiện thực tế.
+
+BẰNG CHỨNG ĐÍNH KÈM
+flow-first-last-test.mp4: video tải từ Flow.
+flow-live-verification.jpg: hai khung hình và phép đo trong trình duyệt.
+flow-live-measurements.json: dữ liệu phép đo.

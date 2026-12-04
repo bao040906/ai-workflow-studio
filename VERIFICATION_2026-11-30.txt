@@ -1,0 +1,44 @@
+AI Workflow Studio 1.0.1 — Kiểm tra ngày 30/11/2026
+
+Đã sửa trực tiếp tại C:\Users\Admin\extension.
+
+Thay đổi:
+- Background chờ chung readiness Promise; bỏ lần quét recovery thừa.
+- Queue ghi job/items/journal cùng transaction, không nuốt lỗi ghi dữ liệu.
+- Lưu và khôi phục executionHandle, startedAt, completedAt.
+- Job ID ổn định cho MCP; khóa các lời gọi submit đồng thời cùng ID.
+- MCP lưu task gốc và outbox; chỉ xác nhận báo cáo sau ACK thành công từ bridge.
+- Consumer mới khôi phục claim chưa có job, tìm lại job đã commit, gửi lại kết quả chưa được ACK.
+- Workflow gián đoạn chuyển needs_reconciliation; không tự chạy lại các node có tác dụng bên ngoài.
+- Flow không tự xác nhận model qua tên. Khi không đọc được trạng thái DOM chính xác, không submit.
+- Background trả kết quả pause/resume/cancel sau khi thao tác hoàn tất.
+- Content script được đóng gói IIFE đúng định dạng classic content script, không để export ES module.
+- Demo ảnh trả data URL bền vững, dùng được trong service worker; Demo video chưa triển khai trả lỗi rõ ràng.
+- Transform/Merge không còn trả thành công giả khi chạy trong môi trường không có DOM.
+- Video merge giải phóng media streams/audio context kể cả khi lỗi và kiểm tra timeout metadata.
+
+Bằng chứng kiểm thử:
+- npm test: 31/31 đạt, 7 files.
+- Có fake-indexeddb, kiểm tra bằng instance mới; không dùng memory fallback thay lỗi database.
+- Các ca mới: crash trước tạo job; crash sau job commit trước cập nhật mapping; mất bridge sau completion; ACK thất bại; handle được khôi phục; readiness; model không được bypass readback.
+- HTTP integration: chạy bridge bằng tiến trình Node riêng, file dữ liệu tạm riêng; RPC submit -> consumer -> IndexedDB queue -> Demo SVG -> báo cáo ACK về bridge; sync lại không tạo job trùng.
+- npm run build: TypeScript + Vite + esbuild content IIFE.
+- Kiểm tra trực tiếp trên Cốc Cốc tại trang harness localhost:
+  PASS giải mã PNG/crop đúng pixel vùng xanh.
+  PASS IndexedDB giữ handle sau close/open kết nối mới.
+  PASS ghép hai WebM thật, giải mã frame đỏ trước/xanh sau.
+  PASS ghép hai clip có âm thanh, giải mã audio đầu ra và RMS > 0.01.
+  Ví dụ video im lặng: 2.068896 giây, 2612 bytes, frameSequenceVerified=true.
+
+Giới hạn:
+- Harness trình duyệt kiểm tra module thật qua HTTP localhost, không phải toàn bộ vòng đời extension đã cài.
+- Chưa kiểm tra tạo nội dung có credit trên Google Flow. Không coi các selector/model/duration là đã tương thích giao diện Flow hiện hành.
+- Flow references/first-last frame và các driver web provider khác vẫn chưa triển khai đầy đủ. Đây chưa phải bản tương đương toàn bộ TobyFlow.
+- Workflow DOM-based media nodes cần trang có DOM; chạy qua MCP background sẽ báo chưa hỗ trợ thay vì tạo kết quả giả.
+- Recovery workflow an toàn yêu cầu đối soát thủ công, chưa có checkpoint thực thi từng node để tự tiếp tục.
+- npm audit còn 7 mục từ dependency có sẵn (Vitest/tooling và Zod); chưa nâng major trong đợt sửa này.
+- Reload extension thủ công trong trang quản lý tiện ích sau khi cập nhật dist.
+
+Bản build: C:\Users\Admin\extension\dist
+Bản ZIP: C:\Users\Admin\extension\ai-workflow-studio-v1.0.1.zip
+Trang tái kiểm tra local: scripts/browser-check.html (npm run dev -- --host 127.0.0.1 --port 5199)
