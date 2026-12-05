@@ -12,6 +12,8 @@ import { mcpConsumer } from '../integrations/mcpConsumer';
 import { db } from '../storage/db';
 import {FlowAdapter} from '../providers/flowAdapter';
 import {MuseAdapter} from '../providers/museAdapter';
+import { submitProductJob } from '../pipeline/productJobDispatcher';
+import { pipelineRunStore } from '../pipeline/pipelineRunStore';
 
 const MCP_BRIDGE_URL = 'http://127.0.0.1:8765';
 const flowExports=new Map<string,Promise<any>>();
@@ -171,6 +173,48 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return true;
 
     // --- Background QueueEngine Command Router ---
+    case 'PIPELINE_SUBMIT_PRODUCT_JOB': {
+      let allowed = sender.url?.startsWith(`chrome-extension://${chrome.runtime.id}/`) === true;
+      try {
+        const senderUrl = new URL(sender.url || '');
+        allowed ||= (senderUrl.origin === 'https://ai-workflow-studio-canvas.ngocjbaor-1619.chatgpt.site'
+          && ['/canvas', '/canvas.html'].includes(senderUrl.pathname))
+          || (senderUrl.origin === 'http://127.0.0.1:5174' && senderUrl.pathname === '/canvas.html');
+      } catch { /* Invalid URLs are rejected below. */ }
+      if (!allowed) {
+        sendResponse({ success: false, errorCode: 'PIPELINE_SENDER_REJECTED' });
+        return false;
+      }
+      if (typeof payload?.source !== 'string' || typeof payload?.sku !== 'string'
+        || typeof payload?.batchId !== 'string' || typeof payload?.prompt !== 'string'
+        || typeof payload?.provider !== 'string') {
+        sendResponse({ success: false, errorCode: 'PIPELINE_INPUT_INVALID' });
+        return false;
+      }
+      submitProductJob(payload)
+        .then(result => sendResponse({ success: true, ...result }))
+        .catch((err: any) => sendResponse({ success: false, errorCode: err.code || 'PIPELINE_SUBMIT_FAILED', error: err.message }));
+      return true;
+    }
+
+    case 'PIPELINE_GET_RUN': {
+      let allowed = sender.url?.startsWith(`chrome-extension://${chrome.runtime.id}/`) === true;
+      try {
+        const senderUrl = new URL(sender.url || '');
+        allowed ||= (senderUrl.origin === 'https://ai-workflow-studio-canvas.ngocjbaor-1619.chatgpt.site'
+          && ['/canvas', '/canvas.html'].includes(senderUrl.pathname))
+          || (senderUrl.origin === 'http://127.0.0.1:5174' && senderUrl.pathname === '/canvas.html');
+      } catch { /* Invalid URLs are rejected below. */ }
+      if (!allowed) {
+        sendResponse({ success: false, errorCode: 'PIPELINE_SENDER_REJECTED' });
+        return false;
+      }
+      pipelineRunStore.getById(String(payload?.runId || ''))
+        .then(run => sendResponse({ success: true, run }))
+        .catch((err: any) => sendResponse({ success: false, errorCode: 'PIPELINE_LOOKUP_FAILED', error: err.message }));
+      return true;
+    }
+
     case 'QUEUE_SUBMIT_JOB':
       queueEngine
         .submitJob(payload)

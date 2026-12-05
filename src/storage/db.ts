@@ -1,4 +1,5 @@
 import Dexie, { type Table } from 'dexie';
+import type { PipelineRun } from '../pipeline/schema';
 
 export interface StoredMedia {
   id: string;
@@ -122,6 +123,9 @@ export interface StoredJournalEntry {
   data: any;
 }
 
+/** Durable idempotency and approval record for one product through the two-agent flow. */
+export type StoredPipelineRun = PipelineRun;
+
 export class AppDatabase extends Dexie {
   media!: Table<StoredMedia, string>;
   jobs!: Table<StoredJob, string>;
@@ -132,6 +136,7 @@ export class AppDatabase extends Dexie {
   history!: Table<StoredHistoryItem, string>;
   templates!: Table<StoredTemplate, string>;
   journal!: Table<StoredJournalEntry, string>;
+  pipeline_runs!: Table<StoredPipelineRun, string>;
 
   constructor() {
     super('AIWorkflowStudioDB');
@@ -147,6 +152,21 @@ export class AppDatabase extends Dexie {
       history: 'id, type, provider, status, createdAt',
       templates: 'id, type, name, isBuiltin, createdAt',
       journal: 'id, timestamp, action, entityId',
+    });
+
+    // Version 2 adds a durable product-run ledger. Unique indexes prevent duplicate
+    // deliveries and concurrent active runs from creating duplicate work.
+    this.version(2).stores({
+      media: 'id, name, mimeType, createdAt, provenance.source',
+      jobs: 'id, state, owner, createdAt, updatedAt',
+      queue_items: 'id, jobId, state, provider, retryCount',
+      workflows: 'id, name, version, isTemplate, createdAt',
+      studio_projects: 'id, name, createdAt, updatedAt',
+      prompts: 'id, title, category, isFavorite, createdAt',
+      history: 'id, type, provider, status, createdAt',
+      templates: 'id, type, name, isBuiltin, createdAt',
+      journal: 'id, timestamp, action, entityId',
+      pipeline_runs: 'id, &idempotencyKey, &activeProductKey, &jobId, productKey, sourceKey, sku, batchId, state, updatedAt',
     });
   }
 }
