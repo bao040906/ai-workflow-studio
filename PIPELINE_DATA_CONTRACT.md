@@ -17,7 +17,7 @@ Shared foundation for the Dragon/Ani sync agent, AI Workflow Studio, and approve
 - Each row is keyed by Shopify variant ID, never by an image or a possibly duplicated SKU. A normalized SKU is eligible for a `productKey` only when it is present and unique within the Ani catalog snapshot.
 - Missing or duplicate SKUs remain visible for review and cannot be selected for a generation job. A catalog refresh only updates `catalog_products`; it never overwrites approval, pipeline state, or output paths in `pipeline_runs`.
 - A1-02 reads products and variant images/options with Shopify Admin GraphQL. The app must have exactly the `read_products` scope. It does not need product write, order, customer, or theme permissions.
-- Dev Dashboard client credentials are exchanged for a short-lived token at runtime. The Client Secret is stored in local extension settings and excluded from exported backups and source control. Never paste credentials into chat/email or commit them.
+- Shopify credentials are used only by the local MCP bridge and kept in its ignored `mcp-server/.env` file. The extension stores only a local bridge key; the Shopify Client Secret and access token never enter the extension or Canvas Web. Never paste credentials into chat/email or commit them.
 
 ## State and approval contract
 

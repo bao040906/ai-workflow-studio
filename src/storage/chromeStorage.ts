@@ -16,12 +16,8 @@ export interface ExtensionSettings {
   downloadPattern: string;
   telegramBotToken?: string;
   telegramChatId?: string;
-  /** Store-specific Shopify credentials; never export these in a backup. */
-  aninailShopify?: {
-    storeDomain: string;
-    clientId: string;
-    clientSecret: string;
-  };
+  /** Local MCP bridge key only; Shopify credentials stay in the server-side .env. */
+  aninailBridge?: { token: string };
   apiKeys: {
     openai?: string;
     gemini?: string;
@@ -56,7 +52,13 @@ export async function getSettings(): Promise<ExtensionSettings> {
   try {
     if (typeof chrome !== 'undefined' && chrome.storage?.local) {
       const res = await chrome.storage.local.get([STORAGE_KEY]);
-      return { ...DEFAULT_SETTINGS, ...(res[STORAGE_KEY] || {}) };
+      const stored = { ...(res[STORAGE_KEY] || {}) };
+      // Remove credentials written by the previous client-side Shopify flow.
+      if ('aninailShopify' in stored) {
+        delete stored.aninailShopify;
+        await chrome.storage.local.set({ [STORAGE_KEY]: stored });
+      }
+      return { ...DEFAULT_SETTINGS, ...stored };
     }
   } catch (err) {
     console.warn('[Storage] Fallback to localStorage:', err);
@@ -65,7 +67,14 @@ export async function getSettings(): Promise<ExtensionSettings> {
   // Fallback to localStorage / in-memory
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    if (raw) {
+      const stored = JSON.parse(raw);
+      if ('aninailShopify' in stored) {
+        delete stored.aninailShopify;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+      }
+      return { ...DEFAULT_SETTINGS, ...stored };
+    }
   } catch {}
 
   return DEFAULT_SETTINGS;

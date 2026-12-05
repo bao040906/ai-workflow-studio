@@ -9,9 +9,27 @@ import readline from 'readline';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { timingSafeEqual } from 'crypto';
+import { syncAniNailCatalog, testAniNailConnection } from './aninail-shopify.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// Load local-only credentials without adding a dotenv dependency. The root
+// .gitignore excludes this file; values already supplied by the process win.
+function loadLocalEnvFile() {
+  const filename = path.join(__dirname, '.env');
+  if (!fs.existsSync(filename)) return;
+  for (const line of fs.readFileSync(filename, 'utf8').split(/\r?\n/)) {
+    const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/);
+    if (!match || match[1].startsWith('#') || process.env[match[1]]) continue;
+    let value = match[2];
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) value = value.slice(1, -1);
+    process.env[match[1]] = value;
+  }
+}
+loadLocalEnvFile();
+
 const JOBS_FILE = process.env.MCP_JOBS_FILE || path.join(__dirname, 'shared-mcp-jobs.json');
 
 const PORT = Number(process.env.MCP_PORT || 8765);
@@ -230,7 +248,67 @@ rl.on('line', (line) => {
 export const server = http.createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+
+  const pathname = new URL(req.url || '/', `http://${HOST}:${PORT}`).pathname;
+  if (pathname.startsWith('/aninail/')) {
+    const origin = String(req.headers.origin || '');
+    const validOrigin = !origin || /^chrome-extension:\/\/[a-p]{32}$/.test(origin);
+    if (!validOrigin) {
+      res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ success: false, errorCode: 'ANI_BRIDGE_ORIGIN_REJECTED' }));
+      return;
+    }
+    if (origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    }
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    if (req.headers['access-control-request-private-network'] === 'true') {
+      res.setHeader('Access-Control-Allow-Private-Network', 'true');
+    }
+    res.setHeader('Cache-Control', 'no-store');
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    if (req.method !== 'POST' || !['/aninail/test', '/aninail/sync'].includes(pathname)) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: false, errorCode: 'ANI_BRIDGE_ROUTE_NOT_FOUND' }));
+      return;
+    }
+
+    const expected = String(process.env.ANINAIL_BRIDGE_TOKEN || '');
+    const presented = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const expectedBuffer = Buffer.from(expected);
+    const presentedBuffer = Buffer.from(presented);
+    if (!expected) {
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: false, errorCode: 'ANI_BRIDGE_NOT_CONFIGURED' }));
+      return;
+    }
+    if (!presented || expectedBuffer.length !== presentedBuffer.length || !timingSafeEqual(expectedBuffer, presentedBuffer)) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: false, errorCode: 'ANI_BRIDGE_TOKEN_INVALID' }));
+      return;
+    }
+
+    const task = pathname === '/aninail/test' ? testAniNailConnection() : syncAniNailCatalog();
+    task.then(result => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: true, result }));
+    }).catch(error => {
+      const errorCode = /^[A-Z0-9_]+$/.test(String(error?.message || '')) ? String(error.message) : 'ANI_BRIDGE_REQUEST_FAILED';
+      const status = errorCode === 'ANI_SHOPIFY_CONFIG_REQUIRED' || errorCode === 'ANI_SHOPIFY_DOMAIN_INVALID' ? 400
+        : errorCode === 'ANI_BRIDGE_NOT_CONFIGURED' ? 503 : 502;
+      res.writeHead(status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ success: false, errorCode }));
+    });
+    return;
+  }
 
   if (req.method === 'OPTIONS') {
     res.writeHead(204);

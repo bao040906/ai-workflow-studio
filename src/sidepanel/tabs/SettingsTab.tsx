@@ -6,7 +6,11 @@ import { Save, Download, Upload, Shield, Globe, Moon, Sun, Cpu, RefreshCw, Datab
 
 function aniErrorMessage(code: string): string {
   const messages: Record<string, string> = {
-    ANI_SHOPIFY_CONFIG_REQUIRED: 'Nhập đủ shop domain, Client ID và Client Secret.',
+    ANI_BRIDGE_TOKEN_REQUIRED: 'Nhập khóa kết nối local MCP bridge.',
+    ANI_BRIDGE_UNAVAILABLE: 'Không kết nối được MCP bridge tại 127.0.0.1:8765. Hãy khởi động lại MCP bridge.',
+    ANI_BRIDGE_NOT_CONFIGURED: 'Chưa cấu hình Ani Nail trong tệp mcp-server/.env.',
+    ANI_BRIDGE_TOKEN_INVALID: 'Khóa kết nối không khớp với MCP bridge.',
+    ANI_SHOPIFY_CONFIG_REQUIRED: 'Thiếu shop domain, Client ID hoặc Client Secret trong mcp-server/.env.',
     ANI_SHOPIFY_DOMAIN_INVALID: 'Shop domain phải có dạng ten-shop.myshopify.com.',
     ANI_SHOPIFY_CREDENTIALS_REQUIRED: 'Thiếu Client ID hoặc Client Secret.',
     ANI_SHOPIFY_CLIENT_CREDENTIALS_INVALID: 'Client ID/Secret không đúng hoặc app chưa được cài vào shop.',
@@ -70,7 +74,7 @@ export function SettingsTab() {
 
   const handleExportBackup = async () => {
     const backupSettings = { ...settings };
-    delete backupSettings.aninailShopify;
+    delete backupSettings.aninailBridge;
     const backup = {
       version: 1,
       timestamp: Date.now(),
@@ -215,19 +219,11 @@ export function SettingsTab() {
       <div style={{ background: '#17251e', padding: 10, borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 8, border: '1px solid #28543a' }}>
         <h3 style={{ fontSize: 12, fontWeight: 600, color: '#a7f3c0', margin: 0 }}><Database size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} />Agent 1 · A1-02 Ani Nail catalog</h3>
         <p style={{ fontSize: 10, color: '#a8b7ad', margin: 0, lineHeight: 1.5 }}>
-          Chỉ cần quyền <code>read_products</code>. Client Secret được lưu trong hồ sơ extension trên máy này, không đưa vào mã nguồn hoặc file backup. Không cấp quyền ghi, đơn hàng hay khách hàng.
+          Chỉ cấp <code>read_products</code>. Client Secret phải nằm trong <code>mcp-server/.env</code> trên máy này; không nhập Secret vào extension, Canvas, GitHub hoặc file backup.
         </p>
         <div>
-          <label style={{ fontSize: 11, color: '#a8b7ad' }}>Shop domain dạng xxx.myshopify.com</label>
-          <input autoComplete="off" spellCheck={false} placeholder="shop-name.myshopify.com" value={settings.aninailShopify?.storeDomain || ''} onChange={e => setSettingsState({ ...settings, aninailShopify: { storeDomain: e.target.value, clientId: settings.aninailShopify?.clientId || '', clientSecret: settings.aninailShopify?.clientSecret || '' } })} />
-        </div>
-        <div>
-          <label style={{ fontSize: 11, color: '#a8b7ad' }}>Client ID</label>
-          <input autoComplete="off" spellCheck={false} placeholder="Shopify Dev Dashboard Client ID" value={settings.aninailShopify?.clientId || ''} onChange={e => setSettingsState({ ...settings, aninailShopify: { storeDomain: settings.aninailShopify?.storeDomain || '', clientId: e.target.value, clientSecret: settings.aninailShopify?.clientSecret || '' } })} />
-        </div>
-        <div>
-          <label style={{ fontSize: 11, color: '#a8b7ad' }}>Client Secret</label>
-          <input type="password" autoComplete="new-password" placeholder="Chỉ nhập trực tiếp tại đây" value={settings.aninailShopify?.clientSecret || ''} onChange={e => setSettingsState({ ...settings, aninailShopify: { storeDomain: settings.aninailShopify?.storeDomain || '', clientId: settings.aninailShopify?.clientId || '', clientSecret: e.target.value } })} />
+          <label style={{ fontSize: 11, color: '#a8b7ad' }}>Khóa kết nối local MCP bridge</label>
+          <input type="password" autoComplete="new-password" spellCheck={false} placeholder="Nhập cùng khóa ANINAIL_BRIDGE_TOKEN trong mcp-server/.env" value={settings.aninailBridge?.token || ''} onChange={e => setSettingsState({ ...settings, aninailBridge: { token: e.target.value } })} />
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button className="btn btn-secondary" disabled={aniBusy} onClick={() => void runAniAction('ANINAIL_SHOPIFY_TEST')}><CheckCircle2 size={13} /> Kiểm tra API</button>
