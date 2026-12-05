@@ -2,11 +2,35 @@ import React, { useState, useEffect } from 'react';
 import { getSettings, saveSettings, ExtensionSettings, DEFAULT_SETTINGS } from '../../storage/chromeStorage';
 import { setLanguage } from '../../shared/i18n';
 import { db } from '../../storage/db';
-import { Save, Download, Upload, Shield, Globe, Moon, Sun, Cpu } from 'lucide-react';
+import { Save, Download, Upload, Shield, Globe, Moon, Sun, Cpu, RefreshCw, Database, CheckCircle2 } from 'lucide-react';
+
+function aniErrorMessage(code: string): string {
+  const messages: Record<string, string> = {
+    ANI_SHOPIFY_CONFIG_REQUIRED: 'Nhập đủ shop domain, Client ID và Client Secret.',
+    ANI_SHOPIFY_DOMAIN_INVALID: 'Shop domain phải có dạng ten-shop.myshopify.com.',
+    ANI_SHOPIFY_CREDENTIALS_REQUIRED: 'Thiếu Client ID hoặc Client Secret.',
+    ANI_SHOPIFY_CLIENT_CREDENTIALS_INVALID: 'Client ID/Secret không đúng hoặc app chưa được cài vào shop.',
+    ANI_SHOPIFY_CREDENTIALS_REJECTED: 'Shopify từ chối thông tin đăng nhập; kiểm tra lại app và credentials.',
+    ANI_SHOPIFY_APP_STORE_ORG_MISMATCH: 'App và shop chưa nằm trong cùng Shopify organization. Chuyển chúng về cùng organization rồi thử lại.',
+    ANI_SHOPIFY_SCOPE_MUST_BE_READ_PRODUCTS_ONLY: 'Cấu hình app phải có đúng một quyền read_products; bỏ các scope khác rồi phát hành lại version.',
+    ANI_SHOPIFY_ACCESS_DENIED_CHECK_SCOPES: 'Shopify từ chối đọc catalog; kiểm tra app đã được cài/cấp read_products chưa.',
+    ANI_SHOPIFY_TOKEN_TIMEOUT: 'Shopify không phản hồi khi cấp token; thử lại sau.',
+    ANI_SHOPIFY_TOKEN_NETWORK_ERROR: 'Không kết nối được máy chủ cấp token của Shopify.',
+    ANI_SHOPIFY_API_TIMEOUT: 'Shopify API quá thời gian chờ; thử lại sau.',
+    ANI_SHOPIFY_API_NETWORK_ERROR: 'Không kết nối được Shopify Admin API.',
+    ANI_SHOPIFY_GRAPHQL_QUERY_FAILED: 'Shopify không nhận truy vấn catalog; kiểm tra quyền API và thử lại.',
+    ANI_SHOPIFY_CATALOG_LIMIT_EXCEEDED: 'Catalog vượt giới hạn đồng bộ một lần; cần chia thành các đợt.',
+    ANI_SHOPIFY_VARIANT_LIMIT_EXCEEDED: 'Số biến thể vượt giới hạn an toàn của một lần đồng bộ.',
+  };
+  return messages[code] || code;
+}
 
 export function SettingsTab() {
   const [settings, setSettingsState] = useState<ExtensionSettings>(DEFAULT_SETTINGS);
   const [isSaved, setIsSaved] = useState(false);
+  const [aniBusy, setAniBusy] = useState(false);
+  const [aniMessage, setAniMessage] = useState('');
+  const [aniSync, setAniSync] = useState<any>(null);
 
   useEffect(() => {
     loadSettings();
@@ -24,11 +48,33 @@ export function SettingsTab() {
     setTimeout(() => setIsSaved(false), 2000);
   };
 
+  const runAniAction = async (action: 'ANINAIL_SHOPIFY_TEST' | 'ANINAIL_SHOPIFY_SYNC') => {
+    setAniBusy(true);
+    setAniMessage(action === 'ANINAIL_SHOPIFY_TEST' ? 'Đang kiểm tra kết nối Shopify…' : 'Đang đọc và chuẩn hóa catalog Ani…');
+    try {
+      await saveSettings(settings);
+      const response = await chrome.runtime.sendMessage({ action });
+      if (!response?.success) throw new Error(response?.errorCode || 'Không nhận được phản hồi từ extension.');
+      if (action === 'ANINAIL_SHOPIFY_TEST') {
+        setAniMessage(`Kết nối được ${response.result.shopName} (${response.result.storeDomain}); quyền đọc sản phẩm hoạt động.`);
+      } else {
+        setAniSync(response.result);
+        setAniMessage(`Đã đồng bộ ${response.result.fetched} biến thể từ ${response.result.shopName}.`);
+      }
+    } catch (error: any) {
+      setAniMessage(`Chưa hoàn tất: ${aniErrorMessage(String(error?.message || error).replace(/^Error: /, ''))}`);
+    } finally {
+      setAniBusy(false);
+    }
+  };
+
   const handleExportBackup = async () => {
+    const backupSettings = { ...settings };
+    delete backupSettings.aninailShopify;
     const backup = {
       version: 1,
       timestamp: Date.now(),
-      settings,
+      settings: backupSettings,
       prompts: await db.prompts.toArray(),
       workflows: await db.workflows.toArray(),
       templates: await db.templates.toArray(),
@@ -163,6 +209,36 @@ export function SettingsTab() {
             }
           />
         </div>
+      </div>
+
+      {/* Agent 1 / A1-02 Ani Nail Shopify Catalog */}
+      <div style={{ background: '#17251e', padding: 10, borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 8, border: '1px solid #28543a' }}>
+        <h3 style={{ fontSize: 12, fontWeight: 600, color: '#a7f3c0', margin: 0 }}><Database size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} />Agent 1 · A1-02 Ani Nail catalog</h3>
+        <p style={{ fontSize: 10, color: '#a8b7ad', margin: 0, lineHeight: 1.5 }}>
+          Chỉ cần quyền <code>read_products</code>. Client Secret được lưu trong hồ sơ extension trên máy này, không đưa vào mã nguồn hoặc file backup. Không cấp quyền ghi, đơn hàng hay khách hàng.
+        </p>
+        <div>
+          <label style={{ fontSize: 11, color: '#a8b7ad' }}>Shop domain dạng xxx.myshopify.com</label>
+          <input autoComplete="off" spellCheck={false} placeholder="shop-name.myshopify.com" value={settings.aninailShopify?.storeDomain || ''} onChange={e => setSettingsState({ ...settings, aninailShopify: { storeDomain: e.target.value, clientId: settings.aninailShopify?.clientId || '', clientSecret: settings.aninailShopify?.clientSecret || '' } })} />
+        </div>
+        <div>
+          <label style={{ fontSize: 11, color: '#a8b7ad' }}>Client ID</label>
+          <input autoComplete="off" spellCheck={false} placeholder="Shopify Dev Dashboard Client ID" value={settings.aninailShopify?.clientId || ''} onChange={e => setSettingsState({ ...settings, aninailShopify: { storeDomain: settings.aninailShopify?.storeDomain || '', clientId: e.target.value, clientSecret: settings.aninailShopify?.clientSecret || '' } })} />
+        </div>
+        <div>
+          <label style={{ fontSize: 11, color: '#a8b7ad' }}>Client Secret</label>
+          <input type="password" autoComplete="new-password" placeholder="Chỉ nhập trực tiếp tại đây" value={settings.aninailShopify?.clientSecret || ''} onChange={e => setSettingsState({ ...settings, aninailShopify: { storeDomain: settings.aninailShopify?.storeDomain || '', clientId: settings.aninailShopify?.clientId || '', clientSecret: e.target.value } })} />
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button className="btn btn-secondary" disabled={aniBusy} onClick={() => void runAniAction('ANINAIL_SHOPIFY_TEST')}><CheckCircle2 size={13} /> Kiểm tra API</button>
+          <button className="btn btn-primary" disabled={aniBusy} onClick={() => void runAniAction('ANINAIL_SHOPIFY_SYNC')}><RefreshCw size={13} /> Đồng bộ catalog Ani</button>
+        </div>
+        {aniBusy && <p style={{ fontSize: 10, color: '#d6e7d9', margin: 0 }}>{aniMessage}</p>}
+        {!aniBusy && aniMessage && <p role="status" style={{ fontSize: 10, color: aniMessage.startsWith('Chưa') ? '#fca5a5' : '#a7f3c0', margin: 0, lineHeight: 1.5 }}>{aniMessage}</p>}
+        {aniSync && <div style={{ fontSize: 10, color: '#d6e7d9', lineHeight: 1.6 }}>
+          <div>Đủ điều kiện chọn: {aniSync.eligible} · SKU thiếu: {aniSync.missingSku} · SKU trùng cần rà soát: {aniSync.duplicateSku}</div>
+          {aniSync.sample?.slice(0, 5).map((item: any, index: number) => <div key={`${item.sku}-${index}`}>• {item.title}{item.variantTitle ? ` / ${item.variantTitle}` : ''} — {item.sku || 'thiếu SKU'} ({item.skuMatchStatus})</div>)}
+        </div>}
       </div>
 
       {/* Backup & Restore */}

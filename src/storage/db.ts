@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import type { PipelineRun } from '../pipeline/schema';
+import type { NormalizedCatalogProduct } from '../pipeline/catalogSchema';
 
 export interface StoredMedia {
   id: string;
@@ -137,6 +138,7 @@ export class AppDatabase extends Dexie {
   templates!: Table<StoredTemplate, string>;
   journal!: Table<StoredJournalEntry, string>;
   pipeline_runs!: Table<StoredPipelineRun, string>;
+  catalog_products!: Table<NormalizedCatalogProduct, string>;
 
   constructor() {
     super('AIWorkflowStudioDB');
@@ -167,6 +169,21 @@ export class AppDatabase extends Dexie {
       templates: 'id, type, name, isBuiltin, createdAt',
       journal: 'id, timestamp, action, entityId',
       pipeline_runs: 'id, &idempotencyKey, &activeProductKey, &jobId, productKey, sourceKey, sku, batchId, state, updatedAt',
+    });
+
+    // Version 3 adds the normalized source catalog used by Agent 1 (Dragon/Ani).
+    this.version(3).stores({
+      media: 'id, name, mimeType, createdAt, provenance.source',
+      jobs: 'id, state, owner, createdAt, updatedAt',
+      queue_items: 'id, jobId, state, provider, retryCount',
+      workflows: 'id, name, version, isTemplate, createdAt',
+      studio_projects: 'id, name, createdAt, updatedAt',
+      prompts: 'id, title, category, isFavorite, createdAt',
+      history: 'id, type, provider, status, createdAt',
+      templates: 'id, type, name, isBuiltin, createdAt',
+      journal: 'id, timestamp, action, entityId',
+      pipeline_runs: 'id, &idempotencyKey, &activeProductKey, &jobId, productKey, sourceKey, sku, batchId, state, updatedAt',
+      catalog_products: 'id, sourceKey, skuNormalized, productKey, skuMatchStatus, status, syncedAt, inLatestSync',
     });
   }
 }

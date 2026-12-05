@@ -16,6 +16,12 @@ export interface ExtensionSettings {
   downloadPattern: string;
   telegramBotToken?: string;
   telegramChatId?: string;
+  /** Store-specific Shopify credentials; never export these in a backup. */
+  aninailShopify?: {
+    storeDomain: string;
+    clientId: string;
+    clientSecret: string;
+  };
   apiKeys: {
     openai?: string;
     gemini?: string;
