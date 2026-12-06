@@ -2,8 +2,9 @@ const API_VERSION = '2026-10';
 const SOURCE_KEY = 'aninail.com';
 const PRODUCT_PAGE_SIZE = 25;
 const VARIANT_PAGE_SIZE = 100;
-const MAX_PRODUCTS = 25_000;
-const MAX_VARIANTS = 50_000;
+const MAX_PRODUCTS = 100_000;
+const MAX_VARIANTS = 1_000_000;
+const CATALOG_BATCH_SIZE = 200;
 
 function fail(code) { throw new Error(code); }
 
@@ -119,17 +120,77 @@ const VARIANT_QUERY = `query AniVariants($id: ID!, $after: String) {
   }
 }`;
 
-async function readCatalog(config, token) {
-  const products = [];
+function normalizeSku(value) {
+  const normalized = String(value || '').normalize('NFKC').trim().replace(/\s+/g, '').toUpperCase();
+  return normalized || undefined;
+}
+
+function makeProductKey(source, sku) {
+  return `product:${encodeURIComponent(source)}:${encodeURIComponent(sku)}`;
+}
+
+function normalizeProductVariants(product, variants, syncedAt) {
+  return variants.map(variant => {
+    const sku = String(variant.sku || '').trim();
+    const skuNormalized = normalizeSku(sku);
+    return {
+      id: `shopify:${variant.id}`,
+      sourceKey: SOURCE_KEY,
+      sourceProductId: product.id,
+      sourceVariantId: variant.id,
+      sourceProductHandle: product.handle,
+      title: product.title,
+      variantTitle: variant.title === 'Default Title' ? '' : variant.title,
+      sku,
+      skuNormalized,
+      productKey: skuNormalized ? makeProductKey(SOURCE_KEY, skuNormalized) : undefined,
+      productUrl: product.onlineStoreUrl || `https://aninail.com/products/${encodeURIComponent(product.handle)}`,
+      imageUrl: variant.image?.url || product.featuredImage?.url || undefined,
+      imageAlt: variant.image?.altText || product.featuredImage?.altText || undefined,
+      vendor: product.vendor || undefined,
+      productType: product.productType || undefined,
+      status: product.status,
+      availableForSale: variant.availableForSale,
+      price: variant.price,
+      selectedOptions: variant.selectedOptions || [],
+      sourceUpdatedAt: product.updatedAt,
+      skuMatchStatus: skuNormalized ? 'unique' : 'missing',
+      selectionEligible: Boolean(skuNormalized) && product.status === 'ACTIVE' && variant.availableForSale,
+      inLatestSync: false,
+      syncedAt,
+    };
+  });
+}
+
+export async function testAniNailConnection() {
+  const config = configuration();
+  const { token } = await getAdminToken(config);
+  const data = await graphql(config, token,
+    'query AniConnectionCheck { shop { name myshopifyDomain } products(first: 1) { edges { node { id } } } }');
+  return { shopName: data.shop.name, storeDomain: data.shop.myshopifyDomain, productReadable: true };
+}
+
+/** Stream bounded NDJSON batches so large stores never need one giant JSON response. */
+export async function* streamAniNailCatalog() {
+  const config = configuration();
+  const { token } = await getAdminToken(config);
+  const latestSyncedAt = Date.now();
   let shop;
   let after = null;
+  let productCount = 0;
   let variantCount = 0;
+  let missingSku = 0;
+  let batch = [];
+
   do {
     const data = await graphql(config, token, PRODUCT_QUERY, { after });
     shop ||= data.shop;
     const page = data.products;
     for (const edge of page.edges) {
       const product = edge.node;
+      productCount += 1;
+      if (productCount > MAX_PRODUCTS) fail('ANI_SHOPIFY_CATALOG_LIMIT_EXCEEDED');
+
       const variants = product.variants.edges.map(edge => edge.node);
       let variantCursor = product.variants.pageInfo.endCursor;
       let hasNextVariantPage = product.variants.pageInfo.hasNextPage;
@@ -142,104 +203,23 @@ async function readCatalog(config, token) {
         hasNextVariantPage = connection.pageInfo.hasNextPage;
         variantCursor = connection.pageInfo.endCursor;
       }
-      product.variants = variants;
-      products.push(product);
-      if (products.length > MAX_PRODUCTS) fail('ANI_SHOPIFY_CATALOG_LIMIT_EXCEEDED');
+
       variantCount += variants.length;
       if (variantCount > MAX_VARIANTS) fail('ANI_SHOPIFY_VARIANT_LIMIT_EXCEEDED');
+      for (const row of normalizeProductVariants(product, variants, latestSyncedAt)) {
+        if (!row.skuNormalized) missingSku += 1;
+        batch.push(row);
+        if (batch.length >= CATALOG_BATCH_SIZE) {
+          yield { type: 'batch', rows: batch };
+          batch = [];
+        }
+      }
     }
     if (page.pageInfo.hasNextPage && !page.pageInfo.endCursor) fail('ANI_SHOPIFY_CURSOR_MISSING');
     after = page.pageInfo.hasNextPage ? page.pageInfo.endCursor : null;
   } while (after);
+
   if (!shop) fail('ANI_SHOPIFY_STORE_UNAVAILABLE');
-  return { shop, products };
-}
-
-function normalizeSku(value) {
-  const normalized = String(value || '').normalize('NFKC').trim().replace(/\s+/g, '').toUpperCase();
-  return normalized || undefined;
-}
-
-function makeProductKey(source, sku) {
-  return `product:${encodeURIComponent(source)}:${encodeURIComponent(sku)}`;
-}
-
-function normalizeProducts(products, syncedAt) {
-  const rows = [];
-  for (const product of products) {
-    for (const variant of product.variants) {
-      const sku = String(variant.sku || '').trim();
-      const skuNormalized = normalizeSku(sku);
-      rows.push({
-        id: `shopify:${variant.id}`,
-        sourceKey: SOURCE_KEY,
-        sourceProductId: product.id,
-        sourceVariantId: variant.id,
-        sourceProductHandle: product.handle,
-        title: product.title,
-        variantTitle: variant.title === 'Default Title' ? '' : variant.title,
-        sku,
-        skuNormalized,
-        productUrl: product.onlineStoreUrl || `https://aninail.com/products/${encodeURIComponent(product.handle)}`,
-        imageUrl: variant.image?.url || product.featuredImage?.url || undefined,
-        imageAlt: variant.image?.altText || product.featuredImage?.altText || undefined,
-        vendor: product.vendor || undefined,
-        productType: product.productType || undefined,
-        status: product.status,
-        availableForSale: variant.availableForSale,
-        price: variant.price,
-        selectedOptions: variant.selectedOptions || [],
-        sourceUpdatedAt: product.updatedAt,
-        skuMatchStatus: skuNormalized ? 'unique' : 'missing',
-        selectionEligible: false,
-        inLatestSync: true,
-        syncedAt,
-      });
-    }
-  }
-
-  const bySku = new Map();
-  for (const row of rows) {
-    if (!row.skuNormalized) continue;
-    const group = bySku.get(row.skuNormalized) || [];
-    group.push(row);
-    bySku.set(row.skuNormalized, group);
-  }
-  for (const row of rows) {
-    if (row.skuNormalized) {
-      const group = bySku.get(row.skuNormalized);
-      if (group.length === 1) {
-        row.productKey = makeProductKey(SOURCE_KEY, row.skuNormalized);
-        row.skuMatchStatus = 'unique';
-      } else row.skuMatchStatus = 'duplicate';
-    }
-    row.selectionEligible = row.status === 'ACTIVE' && row.availableForSale && row.skuMatchStatus === 'unique';
-  }
-  return rows;
-}
-
-export async function testAniNailConnection() {
-  const config = configuration();
-  const { token } = await getAdminToken(config);
-  const data = await graphql(config, token,
-    'query AniConnectionCheck { shop { name myshopifyDomain } products(first: 1) { edges { node { id } } } }');
-  return { shopName: data.shop.name, storeDomain: data.shop.myshopifyDomain, productReadable: true };
-}
-
-export async function syncAniNailCatalog() {
-  const config = configuration();
-  const { token } = await getAdminToken(config);
-  const { shop, products } = await readCatalog(config, token);
-  const latestSyncedAt = Date.now();
-  const rows = normalizeProducts(products, latestSyncedAt);
-  return {
-    shopName: shop.name,
-    fetched: rows.length,
-    eligible: rows.filter(row => row.selectionEligible).length,
-    missingSku: rows.filter(row => row.skuMatchStatus === 'missing').length,
-    duplicateSku: rows.filter(row => row.skuMatchStatus === 'duplicate').length,
-    latestSyncedAt,
-    sample: rows.slice(0, 12).map(({ title, variantTitle, sku, skuMatchStatus }) => ({ title, variantTitle, sku, skuMatchStatus })),
-    rows,
-  };
+  if (batch.length) yield { type: 'batch', rows: batch };
+  yield { type: 'done', summary: { shopName: shop.name, fetched: variantCount, missingSku, latestSyncedAt } };
 }

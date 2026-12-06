@@ -18,6 +18,13 @@ function aniErrorMessage(code: string): string {
     ANI_SHOPIFY_TOKEN_TIMEOUT: 'Shopify không phản hồi khi cấp token trong thời hạn cho phép. Kiểm tra mạng của máy đang chạy bridge rồi thử lại.',
     ANI_SHOPIFY_API_TIMEOUT: 'Shopify không trả đầy đủ dữ liệu API trong thời hạn cho phép. Thử lại sau hoặc kiểm tra kết nối internet của máy chạy bridge.',
     ANI_BRIDGE_REQUEST_FAILED: 'Bridge không hoàn tất yêu cầu. Khởi động lại bridge rồi thử lại.',
+    ANI_BRIDGE_STREAMING_NOT_SUPPORTED_RESTART_BRIDGE: 'Bridge đang chạy bản cũ. Cập nhật bridge từ thư mục mcp-server rồi khởi động lại.',
+    ANI_BRIDGE_STREAM_UNAVAILABLE: 'Trình duyệt không mở được luồng dữ liệu từ bridge. Khởi động lại bridge và thử lại.',
+    ANI_BRIDGE_STREAM_INVALID_JSON: 'Bridge gửi dữ liệu catalog sai định dạng. Cập nhật bridge rồi thử lại.',
+    ANI_BRIDGE_STREAM_INVALID_EVENT: 'Bridge gửi một loại dữ liệu catalog không được hỗ trợ. Cập nhật bridge rồi thử lại.',
+    ANI_BRIDGE_STREAM_INCOMPLETE: 'Luồng đồng bộ bị thiếu dữ liệu. Thử lại; catalog cũ vẫn được giữ là bản đồng bộ gần nhất.',
+    ANI_BRIDGE_STREAM_INTERRUPTED: 'Luồng đồng bộ bị ngắt giữa chừng. Kiểm tra bridge và mạng rồi thử lại.',
+    ANI_BRIDGE_SYNC_TIMEOUT: 'Đồng bộ quá lâu và đã hết thời gian chờ. Chạy lại; dữ liệu đồng bộ gần nhất vẫn được giữ.',
     ANI_SHOPIFY_CONFIG_REQUIRED: 'Thiếu shop domain, Client ID hoặc Client Secret trong mcp-server/.env.',
     ANI_SHOPIFY_DOMAIN_INVALID: 'Shop domain phải có dạng ten-shop.myshopify.com.',
     ANI_SHOPIFY_CREDENTIALS_REQUIRED: 'Thiếu Client ID hoặc Client Secret.',
@@ -29,8 +36,8 @@ function aniErrorMessage(code: string): string {
     ANI_SHOPIFY_TOKEN_NETWORK_ERROR: 'Không kết nối được máy chủ cấp token của Shopify.',
     ANI_SHOPIFY_API_NETWORK_ERROR: 'Không kết nối được Shopify Admin API.',
     ANI_SHOPIFY_GRAPHQL_QUERY_FAILED: 'Shopify không nhận truy vấn catalog; kiểm tra quyền API và thử lại.',
-    ANI_SHOPIFY_CATALOG_LIMIT_EXCEEDED: 'Catalog vượt giới hạn đồng bộ một lần; cần chia thành các đợt.',
-    ANI_SHOPIFY_VARIANT_LIMIT_EXCEEDED: 'Số biến thể vượt giới hạn an toàn của một lần đồng bộ.',
+    ANI_SHOPIFY_CATALOG_LIMIT_EXCEEDED: 'Shopify catalog vượt ngưỡng bảo vệ 100.000 sản phẩm.',
+    ANI_SHOPIFY_VARIANT_LIMIT_EXCEEDED: 'Catalog vượt ngưỡng bảo vệ 1.000.000 biến thể.',
   };
   const [baseCode, diagnostic] = code.split('|', 2);
   const message = messages[baseCode] || baseCode;
@@ -73,7 +80,9 @@ export function SettingsTab() {
         const result = await request;
         setAniMessage(`Kết nối được ${result.shopName} (${result.storeDomain}); quyền đọc sản phẩm hoạt động.`);
       } else {
-        const request = syncAniNailCatalog(token);
+        const request = syncAniNailCatalog(token, count => {
+          setAniMessage(`Đang đồng bộ catalog Ani… đã xử lý ${count.toLocaleString()} biến thể.`);
+        });
         await saveSettings(settings);
         const result = await request;
         setAniSync(result);
