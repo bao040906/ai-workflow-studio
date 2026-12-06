@@ -249,6 +249,10 @@ export const server = http.createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+  // Chrome Local Network Access also preflights the extension's health check.
+  if (req.headers['access-control-request-private-network'] === 'true') {
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
+  }
 
   const pathname = new URL(req.url || '/', `http://${HOST}:${PORT}`).pathname;
   if (pathname.startsWith('/aninail/')) {
