@@ -2,12 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { getSettings, saveSettings, ExtensionSettings, DEFAULT_SETTINGS } from '../../storage/chromeStorage';
 import { setLanguage } from '../../shared/i18n';
 import { db } from '../../storage/db';
+import { syncAniNailCatalog, testAniNailConnection } from '../../integrations/aninail/shopifyAdmin';
 import { Save, Download, Upload, Shield, Globe, Moon, Sun, Cpu, RefreshCw, Database, CheckCircle2 } from 'lucide-react';
 
 function aniErrorMessage(code: string): string {
   const messages: Record<string, string> = {
     ANI_BRIDGE_TOKEN_REQUIRED: 'Nhập khóa kết nối local MCP bridge.',
-    ANI_BRIDGE_UNAVAILABLE: 'Không kết nối được MCP bridge tại 127.0.0.1:8765. Hãy khởi động lại MCP bridge.',
+    ANI_BRIDGE_UNAVAILABLE: 'Extension không gọi được bridge tại 127.0.0.1:8765. Giữ cửa sổ bridge mở; nếu trình duyệt hỏi quyền truy cập mạng cục bộ/loopback, chọn Cho phép rồi thử lại.',
     ANI_BRIDGE_NOT_CONFIGURED: 'Chưa cấu hình Ani Nail trong tệp mcp-server/.env.',
     ANI_BRIDGE_TOKEN_INVALID: 'Khóa kết nối không khớp với MCP bridge.',
     ANI_SHOPIFY_CONFIG_REQUIRED: 'Thiếu shop domain, Client ID hoặc Client Secret trong mcp-server/.env.',
@@ -56,14 +57,20 @@ export function SettingsTab() {
     setAniBusy(true);
     setAniMessage(action === 'ANINAIL_SHOPIFY_TEST' ? 'Đang kiểm tra kết nối Shopify…' : 'Đang đọc và chuẩn hóa catalog Ani…');
     try {
-      await saveSettings(settings);
-      const response = await chrome.runtime.sendMessage({ action });
-      if (!response?.success) throw new Error(response?.errorCode || 'Không nhận được phản hồi từ extension.');
+      const token = settings.aninailBridge?.token?.trim() || '';
+      // Start fetch synchronously from this button's user gesture, before any
+      // awaited storage operation, so Chromium can grant loopback access.
       if (action === 'ANINAIL_SHOPIFY_TEST') {
-        setAniMessage(`Kết nối được ${response.result.shopName} (${response.result.storeDomain}); quyền đọc sản phẩm hoạt động.`);
+        const request = testAniNailConnection(token);
+        await saveSettings(settings);
+        const result = await request;
+        setAniMessage(`Kết nối được ${result.shopName} (${result.storeDomain}); quyền đọc sản phẩm hoạt động.`);
       } else {
-        setAniSync(response.result);
-        setAniMessage(`Đã đồng bộ ${response.result.fetched} biến thể từ ${response.result.shopName}.`);
+        const request = syncAniNailCatalog(token);
+        await saveSettings(settings);
+        const result = await request;
+        setAniSync(result);
+        setAniMessage(`Đã đồng bộ ${result.fetched} biến thể từ ${result.shopName}.`);
       }
     } catch (error: any) {
       setAniMessage(`Chưa hoàn tất: ${aniErrorMessage(String(error?.message || error).replace(/^Error: /, ''))}`);
@@ -229,6 +236,7 @@ export function SettingsTab() {
           <button className="btn btn-secondary" disabled={aniBusy} onClick={() => void runAniAction('ANINAIL_SHOPIFY_TEST')}><CheckCircle2 size={13} /> Kiểm tra API</button>
           <button className="btn btn-primary" disabled={aniBusy} onClick={() => void runAniAction('ANINAIL_SHOPIFY_SYNC')}><RefreshCw size={13} /> Đồng bộ catalog Ani</button>
         </div>
+        <p style={{ fontSize: 10, color: '#a8b7ad', margin: 0, lineHeight: 1.5 }}>Yêu cầu được gửi trực tiếp khi bạn bấm nút. Nếu trình duyệt hỏi quyền truy cập mạng cục bộ/loopback, chọn Cho phép.</p>
         {aniBusy && <p style={{ fontSize: 10, color: '#d6e7d9', margin: 0 }}>{aniMessage}</p>}
         {!aniBusy && aniMessage && <p role="status" style={{ fontSize: 10, color: aniMessage.startsWith('Chưa') ? '#fca5a5' : '#a7f3c0', margin: 0, lineHeight: 1.5 }}>{aniMessage}</p>}
         {aniSync && <div style={{ fontSize: 10, color: '#d6e7d9', lineHeight: 1.6 }}>

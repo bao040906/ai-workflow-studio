@@ -28,7 +28,7 @@ The Shopify app and store must be in the same Shopify organization for this clie
 
 ## Connect and sync
 
-1. Reload AI Workflow Studio version **1.6.74** from the browser's extensions page.
+1. Reload AI Workflow Studio version **1.6.75** from the browser's extensions page.
 2. Open extension **Settings → Agent 1 · A1-02 Ani Nail catalog**.
 3. Paste `ANINAIL_BRIDGE_TOKEN` into **Khóa kết nối local MCP bridge**, then save settings.
 4. Select **Kiểm tra API**. If it succeeds, select **Đồng bộ catalog Ani** and review the eligible, missing-SKU, and duplicate-SKU counts.

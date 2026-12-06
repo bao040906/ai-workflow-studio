@@ -14,7 +14,6 @@ import {FlowAdapter} from '../providers/flowAdapter';
 import {MuseAdapter} from '../providers/museAdapter';
 import { submitProductJob } from '../pipeline/productJobDispatcher';
 import { pipelineRunStore } from '../pipeline/pipelineRunStore';
-import { syncAniNailCatalog, testAniNailConnection } from '../integrations/aninail/shopifyAdmin';
 
 const MCP_BRIDGE_URL = 'http://127.0.0.1:8765';
 const flowExports=new Map<string,Promise<any>>();
@@ -161,18 +160,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     case 'PING':
       sendResponse({ success: true, timestamp: Date.now() });
       break;
-
-    case 'ANINAIL_SHOPIFY_TEST':
-    case 'ANINAIL_SHOPIFY_SYNC': {
-      if (!sender.url?.startsWith(`chrome-extension://${chrome.runtime.id}/`)) {
-        sendResponse({ success: false, errorCode: 'ANI_SHOPIFY_SENDER_REJECTED' });
-        return false;
-      }
-      const task = action === 'ANINAIL_SHOPIFY_TEST' ? testAniNailConnection() : syncAniNailCatalog();
-      task.then(result => sendResponse({ success: true, result }))
-        .catch((error: any) => sendResponse({ success: false, errorCode: error?.message || 'ANI_SHOPIFY_SYNC_FAILED' }));
-      return true;
-    }
 
     case 'OPEN_FULL_PAGE':
       if (payload?.url) {
