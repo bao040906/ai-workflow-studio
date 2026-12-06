@@ -8,7 +8,11 @@ import { Save, Download, Upload, Shield, Globe, Moon, Sun, Cpu, RefreshCw, Datab
 function aniErrorMessage(code: string): string {
   const messages: Record<string, string> = {
     ANI_BRIDGE_TOKEN_REQUIRED: 'Nhập khóa kết nối local MCP bridge.',
-    ANI_BRIDGE_UNAVAILABLE: 'Extension không gọi được bridge tại 127.0.0.1:8765. Giữ cửa sổ bridge mở; nếu trình duyệt hỏi quyền truy cập mạng cục bộ/loopback, chọn Cho phép rồi thử lại.',
+    ANI_LOOPBACK_ACCESS_DENIED: 'Trình duyệt đang chặn truy cập loopback. Mở chrome://settings/content/localNetworkAccess, đặt Loopback network thành Allow cho AI Workflow Studio rồi thử lại.',
+    ANI_BRIDGE_UNAVAILABLE_DENIED: 'Quyền loopback đang bị từ chối. Mở chrome://settings/content/localNetworkAccess và đặt Loopback network thành Allow cho AI Workflow Studio.',
+    ANI_BRIDGE_UNAVAILABLE_GRANTED: 'Quyền loopback đã được cấp nhưng kết nối vẫn thất bại. Kiểm tra bridge ở http://127.0.0.1:8765/ và khởi động lại bridge nếu trang không báo đang chạy.',
+    ANI_BRIDGE_UNAVAILABLE_PROMPT: 'Trình duyệt chưa cấp quyền loopback. Bấm lại nút để kích hoạt yêu cầu; nếu không hiện hộp thoại, mở chrome://settings/content/localNetworkAccess và đặt Loopback network thành Allow.',
+    ANI_BRIDGE_UNAVAILABLE_UNKNOWN: 'Không gọi được bridge tại 127.0.0.1:8765. Kiểm tra bridge ở http://127.0.0.1:8765/; nếu trang báo đang chạy, mở chrome://settings/content/localNetworkAccess và cho phép Loopback network.',
     ANI_BRIDGE_NOT_CONFIGURED: 'Chưa cấu hình Ani Nail trong tệp mcp-server/.env.',
     ANI_BRIDGE_TOKEN_INVALID: 'Khóa kết nối không khớp với MCP bridge.',
     ANI_SHOPIFY_CONFIG_REQUIRED: 'Thiếu shop domain, Client ID hoặc Client Secret trong mcp-server/.env.',

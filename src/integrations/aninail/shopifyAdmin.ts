@@ -5,9 +5,41 @@ import type { NormalizedCatalogProduct } from '../../pipeline/catalogSchema';
 const BRIDGE_URL = 'http://127.0.0.1:8765';
 const SOURCE_KEY = normalizeSourceKey('aninail.com');
 
+async function getLoopbackPermissionState(): Promise<'granted' | 'prompt' | 'denied' | 'unknown'> {
+  try {
+    const status = await navigator.permissions.query({ name: 'loopback-network' } as any);
+    return status.state;
+  } catch {
+    // Older Chromium builds do not expose the granular Local Network Access
+    // permission name. Keep the user-gesture fetch fallback in that case.
+    return 'unknown';
+  }
+}
+
+function unavailableError(state: 'granted' | 'prompt' | 'denied' | 'unknown'): Error {
+  return new Error(state === 'denied' ? 'ANI_LOOPBACK_ACCESS_DENIED' : `ANI_BRIDGE_UNAVAILABLE_${state.toUpperCase()}`);
+}
+
 async function callLocalBridge(path: string, token: string): Promise<any> {
   const normalizedToken = token.trim();
   if (!normalizedToken) throw new Error('ANI_BRIDGE_TOKEN_REQUIRED');
+
+  // A simple request from this document's click handler avoids making the
+  // first browser contact an Authorization preflight. It also proves the
+  // local process is reachable before attempting the authenticated API call.
+  try {
+    const health = await fetch(`${BRIDGE_URL}/`, {
+      method: 'GET',
+      mode: 'cors',
+      cache: 'no-store',
+      targetAddressSpace: 'loopback',
+    } as RequestInit & { targetAddressSpace: 'loopback' });
+    if (!health.ok) throw new Error(`HTTP_${health.status}`);
+  } catch (error) {
+    const state = await getLoopbackPermissionState();
+    console.warn('[AniNail bridge] loopback health check failed', { state, name: (error as any)?.name, message: (error as any)?.message });
+    throw unavailableError(state);
+  }
 
   let response: Response;
   try {
@@ -22,7 +54,8 @@ async function callLocalBridge(path: string, token: string): Promise<any> {
       targetAddressSpace: 'loopback',
     } as RequestInit & { targetAddressSpace: 'loopback' });
   } catch {
-    throw new Error('ANI_BRIDGE_UNAVAILABLE');
+    const state = await getLoopbackPermissionState();
+    throw unavailableError(state);
   }
   const body = await response.json().catch(() => ({}));
   if (!response.ok || !body.success) throw new Error(body.errorCode || 'ANI_BRIDGE_REQUEST_FAILED');
