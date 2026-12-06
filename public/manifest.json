@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AI Workflow Studio",
   "short_name": "AI Studio",
-  "version": "1.6.77",
+  "version": "1.6.78",
   "description": "AI Workflow Studio: Advanced AI Generation, Motion Studio, and Visual Workflow Automation",
   "icons": {
     "16": "icons/icon-16.png",
@@ -33,6 +33,8 @@
     "debugger"
   ],
   "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*",
     "https://flow.google.com/*",
     "*://chatgpt.com/*",
     "*://gemini.google.com/*",

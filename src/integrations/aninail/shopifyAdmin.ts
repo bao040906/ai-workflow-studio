@@ -16,36 +16,23 @@ async function getLoopbackPermissionState(): Promise<'granted' | 'prompt' | 'den
   }
 }
 
-function unavailableError(state: 'granted' | 'prompt' | 'denied' | 'unknown'): Error {
-  return new Error(state === 'denied' ? 'ANI_LOOPBACK_ACCESS_DENIED' : `ANI_BRIDGE_UNAVAILABLE_${state.toUpperCase()}`);
+function unavailableError(state: 'granted' | 'prompt' | 'denied' | 'unknown', cause: unknown): Error {
+  const code = state === 'denied' ? 'ANI_LOOPBACK_ACCESS_DENIED' : `ANI_BRIDGE_UNAVAILABLE_${state.toUpperCase()}`;
+  const error = cause as { name?: unknown; message?: unknown } | null;
+  const name = String(error?.name || 'NetworkError').slice(0, 48);
+  const message = String(error?.message || 'Request failed').replace(/[\r\n|]/g, ' ').slice(0, 140);
+  return new Error(`${code}|${name}: ${message}`);
 }
 
 async function callLocalBridge(path: string, token: string): Promise<any> {
   const normalizedToken = token.trim();
   if (!normalizedToken) throw new Error('ANI_BRIDGE_TOKEN_REQUIRED');
 
-  // A simple request from this document's click handler avoids making the
-  // first browser contact an Authorization preflight. It also proves the
-  // local process is reachable before attempting the authenticated API call.
-  try {
-    const health = await fetch(`${BRIDGE_URL}/`, {
-      method: 'GET',
-      mode: 'cors',
-      cache: 'no-store',
-      targetAddressSpace: 'loopback',
-    } as RequestInit & { targetAddressSpace: 'loopback' });
-    if (!health.ok) throw new Error(`HTTP_${health.status}`);
-  } catch (error) {
-    const state = await getLoopbackPermissionState();
-    console.warn('[AniNail bridge] loopback health check failed', { state, name: (error as any)?.name, message: (error as any)?.message });
-    throw unavailableError(state);
-  }
-
   let response: Response;
   try {
-    // Initiate the loopback request in the extension document's user-click
-    // path. Chromium's Local Network Access check can reject the first
-    // localhost request when it originates in an MV3 service worker.
+    // Send the actual authenticated bridge request directly from this
+    // extension document's user-click path. A separate health GET used to
+    // fail before the API call and hid the browser's useful network error.
     response = await fetch(`${BRIDGE_URL}${path}`, {
       method: 'POST',
       mode: 'cors',
@@ -53,9 +40,10 @@ async function callLocalBridge(path: string, token: string): Promise<any> {
       signal: AbortSignal.timeout(120_000),
       targetAddressSpace: 'loopback',
     } as RequestInit & { targetAddressSpace: 'loopback' });
-  } catch {
+  } catch (error) {
     const state = await getLoopbackPermissionState();
-    throw unavailableError(state);
+    console.warn('[AniNail bridge] request failed', { state, name: (error as any)?.name, message: (error as any)?.message });
+    throw unavailableError(state, error);
   }
   const body = await response.json().catch(() => ({}));
   if (!response.ok || !body.success) throw new Error(body.errorCode || 'ANI_BRIDGE_REQUEST_FAILED');

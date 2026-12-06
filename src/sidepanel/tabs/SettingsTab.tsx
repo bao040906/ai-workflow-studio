@@ -10,7 +10,7 @@ function aniErrorMessage(code: string): string {
     ANI_BRIDGE_TOKEN_REQUIRED: 'Nhập khóa kết nối local MCP bridge.',
     ANI_LOOPBACK_ACCESS_DENIED: 'Trình duyệt đang chặn truy cập loopback. Mở chrome://settings/content/localNetworkAccess, đặt Loopback network thành Allow cho AI Workflow Studio rồi thử lại.',
     ANI_BRIDGE_UNAVAILABLE_DENIED: 'Quyền loopback đang bị từ chối. Mở chrome://settings/content/localNetworkAccess và đặt Loopback network thành Allow cho AI Workflow Studio.',
-    ANI_BRIDGE_UNAVAILABLE_GRANTED: 'Quyền loopback đã được cấp nhưng kết nối vẫn thất bại. Kiểm tra bridge ở http://127.0.0.1:8765/ và khởi động lại bridge nếu trang không báo đang chạy.',
+    ANI_BRIDGE_UNAVAILABLE_GRANTED: 'Quyền loopback đã được cấp nhưng extension chưa gọi được bridge. Mở http://127.0.0.1:8765/ để xác nhận bridge đang chạy và kiểm tra quyền truy cập site của extension.',
     ANI_BRIDGE_UNAVAILABLE_PROMPT: 'Trình duyệt chưa cấp quyền loopback. Bấm lại nút để kích hoạt yêu cầu; nếu không hiện hộp thoại, mở chrome://settings/content/localNetworkAccess và đặt Loopback network thành Allow.',
     ANI_BRIDGE_UNAVAILABLE_UNKNOWN: 'Không gọi được bridge tại 127.0.0.1:8765. Kiểm tra bridge ở http://127.0.0.1:8765/; nếu trang báo đang chạy, mở chrome://settings/content/localNetworkAccess và cho phép Loopback network.',
     ANI_BRIDGE_NOT_CONFIGURED: 'Chưa cấu hình Ani Nail trong tệp mcp-server/.env.',
@@ -31,7 +31,9 @@ function aniErrorMessage(code: string): string {
     ANI_SHOPIFY_CATALOG_LIMIT_EXCEEDED: 'Catalog vượt giới hạn đồng bộ một lần; cần chia thành các đợt.',
     ANI_SHOPIFY_VARIANT_LIMIT_EXCEEDED: 'Số biến thể vượt giới hạn an toàn của một lần đồng bộ.',
   };
-  return messages[code] || code;
+  const [baseCode, diagnostic] = code.split('|', 2);
+  const message = messages[baseCode] || baseCode;
+  return diagnostic ? `${message} (Chi tiết: ${diagnostic})` : message;
 }
 
 export function SettingsTab() {
