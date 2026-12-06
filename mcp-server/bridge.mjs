@@ -10,7 +10,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { timingSafeEqual } from 'crypto';
-import { syncAniNailCatalog, testAniNailConnection } from './aninail-shopify.mjs';
+import { streamAniNailCatalog, testAniNailConnection } from './aninail-shopify.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -249,7 +249,8 @@ export const server = http.createServer((req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
-  // Chrome Local Network Access also preflights the extension's health check.
+  // Chrome's Local Network Access preflight applies to the health check too,
+  // even though / is a simple GET. Allow extension callers to reach loopback.
   if (req.headers['access-control-request-private-network'] === 'true') {
     res.setHeader('Access-Control-Allow-Private-Network', 'true');
   }
@@ -300,7 +301,35 @@ export const server = http.createServer((req, res) => {
       return;
     }
 
-    const task = pathname === '/aninail/test' ? testAniNailConnection() : syncAniNailCatalog();
+    if (pathname === '/aninail/sync') {
+      res.writeHead(200, {
+        'Content-Type': 'application/x-ndjson; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      const writeEvent = async event => {
+        if (res.destroyed) return false;
+        if (!res.write(`${JSON.stringify(event)}\n`)) {
+          await new Promise(resolve => res.once('drain', resolve));
+        }
+        return !res.destroyed;
+      };
+      (async () => {
+        try {
+          for await (const event of streamAniNailCatalog()) {
+            if (!await writeEvent(event)) break;
+          }
+        } catch (error) {
+          const errorCode = /^[A-Z0-9_]+$/.test(String(error?.message || '')) ? String(error.message) : 'ANI_BRIDGE_REQUEST_FAILED';
+          await writeEvent({ type: 'error', errorCode });
+        } finally {
+          if (!res.destroyed) res.end();
+        }
+      })();
+      return;
+    }
+
+    const task = testAniNailConnection();
     task.then(result => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ success: true, result }));
