@@ -37,7 +37,9 @@ async function callLocalBridge(path: string, token: string): Promise<any> {
       method: 'POST',
       mode: 'cors',
       headers: { Authorization: `Bearer ${normalizedToken}` },
-      signal: AbortSignal.timeout(120_000),
+      // A connection test consists of token + one GraphQL request; catalog
+      // sync may need many pages, so use a longer but still bounded deadline.
+      signal: AbortSignal.timeout(path === '/aninail/test' ? 60_000 : 900_000),
       targetAddressSpace: 'loopback',
     } as RequestInit & { targetAddressSpace: 'loopback' });
   } catch (error) {

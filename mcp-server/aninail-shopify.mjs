@@ -17,17 +17,26 @@ function configuration() {
   return { domain, clientId, clientSecret };
 }
 
-async function fetchWithTimeout(url, options, timeoutMs = 20_000) {
+async function fetchJsonWithTimeout(url, options, timeoutMs = 20_000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try { return await fetch(url, { ...options, signal: controller.signal }); }
+  try {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    // Keep the timeout active until the response body is fully read. The old
+    // helper cleared it as soon as headers arrived, so a stalled JSON body
+    // could leave the bridge request hanging indefinitely.
+    const text = await response.text();
+    let body = {};
+    try { body = JSON.parse(text); } catch { /* Keep the normal HTTP error mapping. */ }
+    return { response, body };
+  }
   finally { clearTimeout(timer); }
 }
 
 async function getAdminToken(config) {
-  let response;
+  let result;
   try {
-    response = await fetchWithTimeout(`https://${config.domain}/admin/oauth/access_token`, {
+    result = await fetchJsonWithTimeout(`https://${config.domain}/admin/oauth/access_token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
@@ -41,7 +50,7 @@ async function getAdminToken(config) {
     fail('ANI_SHOPIFY_TOKEN_NETWORK_ERROR');
   }
 
-  const body = await response.json().catch(() => ({}));
+  const { response, body } = result;
   if (!response.ok || !body.access_token) {
     if (body.error === 'shop_not_permitted') fail('ANI_SHOPIFY_APP_STORE_ORG_MISMATCH');
     if (body.error === 'invalid_client') fail('ANI_SHOPIFY_CLIENT_CREDENTIALS_INVALID');
@@ -55,9 +64,9 @@ async function getAdminToken(config) {
 
 async function graphql(config, token, query, variables = {}) {
   for (let attempt = 0; ; attempt++) {
-    let response;
+    let result;
     try {
-      response = await fetchWithTimeout(`https://${config.domain}/admin/api/${API_VERSION}/graphql.json`, {
+      result = await fetchJsonWithTimeout(`https://${config.domain}/admin/api/${API_VERSION}/graphql.json`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Shopify-Access-Token': token },
         body: JSON.stringify({ query, variables }),
@@ -68,6 +77,7 @@ async function graphql(config, token, query, variables = {}) {
       fail('ANI_SHOPIFY_API_NETWORK_ERROR');
     }
 
+    const { response, body } = result;
     if ((response.status === 429 || response.status >= 500) && attempt < 3) {
       const retryAfter = Number(response.headers.get('Retry-After'));
       await new Promise(resolve => setTimeout(resolve, Math.min(15_000, retryAfter > 0 ? retryAfter * 1000 : 1000 * (attempt + 1))));
@@ -75,7 +85,6 @@ async function graphql(config, token, query, variables = {}) {
     }
     if (response.status === 401 || response.status === 403) fail('ANI_SHOPIFY_ACCESS_DENIED_CHECK_SCOPES');
     if (!response.ok) fail(`ANI_SHOPIFY_API_HTTP_${response.status}`);
-    const body = await response.json().catch(() => ({}));
     if (body.errors?.length) {
       const codes = body.errors.map(error => error?.extensions?.code).filter(Boolean);
       if (codes.includes('ACCESS_DENIED')) fail('ANI_SHOPIFY_ACCESS_DENIED_CHECK_SCOPES');
