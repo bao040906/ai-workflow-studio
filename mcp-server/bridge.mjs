@@ -34,6 +34,96 @@ const JOBS_FILE = process.env.MCP_JOBS_FILE || path.join(__dirname, 'shared-mcp-
 
 const PORT = Number(process.env.MCP_PORT || 8765);
 const HOST = '127.0.0.1';
+const MAX_SHEET_BODY_BYTES = 8 * 1024 * 1024;
+
+async function postGoogleAppsScript(url, payload) {
+  let target = url;
+  for (let hop = 0; hop < 4; hop++) {
+    const response = await fetch(target, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(120_000),
+    });
+    if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+    const location = response.headers.get('location');
+    if (!location) throw new Error('CATALOG_SHEET_REDIRECT_INVALID');
+    const redirected = new URL(location, target);
+    if (!['script.google.com', 'script.googleusercontent.com'].includes(redirected.hostname)) {
+      throw new Error('CATALOG_SHEET_REDIRECT_REJECTED');
+    }
+    target = redirected.href;
+  }
+  throw new Error('CATALOG_SHEET_REDIRECT_LIMIT');
+}
+
+function handleCatalogSheetRequest(req, res, pathname) {
+  const routeActions = {
+    '/catalog/sheet/test': 'test',
+    '/catalog/sheet/stage': 'stage',
+    '/catalog/sheet/finalize': 'finalize',
+  };
+  const action = routeActions[pathname];
+  if (req.method !== 'POST' || !action) {
+    res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ success: false, errorCode: 'CATALOG_BRIDGE_ROUTE_NOT_FOUND' }));
+    return;
+  }
+  const endpoint = String(process.env.GOOGLE_SHEETS_WEBAPP_URL || '').trim();
+  const syncToken = String(process.env.GOOGLE_SHEETS_SYNC_TOKEN || '').trim();
+  if (!endpoint || !syncToken) {
+    res.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ success: false, errorCode: 'CATALOG_SHEET_NOT_CONFIGURED' }));
+    return;
+  }
+  try {
+    const parsedEndpoint = new URL(endpoint);
+    if (parsedEndpoint.protocol !== 'https:' || parsedEndpoint.hostname !== 'script.google.com' || !/^\/macros\/s\/[^/]+\/exec\/?$/.test(parsedEndpoint.pathname)) throw new Error();
+  } catch {
+    res.writeHead(503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ success: false, errorCode: 'CATALOG_SHEET_CONFIG_INVALID' }));
+    return;
+  }
+  let body = '';
+  let bytes = 0;
+  let tooLarge = false;
+  req.on('data', chunk => {
+    if (tooLarge) return;
+    bytes += chunk.length;
+    if (bytes > MAX_SHEET_BODY_BYTES) {
+      tooLarge = true;
+      req.pause();
+      res.writeHead(413, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ success: false, errorCode: 'CATALOG_SHEET_BATCH_TOO_LARGE' }));
+      return;
+    }
+    body += chunk.toString('utf8');
+  });
+  req.on('end', async () => {
+    if (res.writableEnded) return;
+    try {
+      const request = JSON.parse(body || '{}');
+      if (request.action !== action) throw new Error('CATALOG_SHEET_ACTION_INVALID');
+      const response = await postGoogleAppsScript(endpoint, { ...request, token: syncToken });
+      const responseText = await response.text();
+      let result;
+      try { result = JSON.parse(responseText); } catch { throw new Error('CATALOG_SHEET_RESPONSE_INVALID'); }
+      if (!response.ok || !result?.success) {
+        const errorCode = /^[A-Z0-9_]+$/.test(String(result?.errorCode || '')) ? result.errorCode : 'CATALOG_SHEET_REQUEST_REJECTED';
+        res.writeHead(502, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ success: false, errorCode }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+      res.end(JSON.stringify({ success: true, result: result.result || result }));
+    } catch (error) {
+      const errorCode = /^[A-Z0-9_]+$/.test(String(error?.message || '')) ? String(error.message) : 'CATALOG_SHEET_UPSTREAM_FAILED';
+      res.writeHead(502, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ success: false, errorCode }));
+    }
+  });
+}
 
 // Read/write persistent shared jobs file
 export function readSharedJobs() {
@@ -256,12 +346,13 @@ export const server = http.createServer((req, res) => {
   }
 
   const pathname = new URL(req.url || '/', `http://${HOST}:${PORT}`).pathname;
-  if (pathname.startsWith('/aninail/')) {
+  if (pathname.startsWith('/aninail/') || pathname.startsWith('/catalog/sheet/')) {
+    const isAniRoute = pathname.startsWith('/aninail/');
     const origin = String(req.headers.origin || '');
     const validOrigin = !origin || /^chrome-extension:\/\/[a-p]{32}$/.test(origin);
     if (!validOrigin) {
       res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify({ success: false, errorCode: 'ANI_BRIDGE_ORIGIN_REJECTED' }));
+      res.end(JSON.stringify({ success: false, errorCode: isAniRoute ? 'ANI_BRIDGE_ORIGIN_REJECTED' : 'CATALOG_BRIDGE_ORIGIN_REJECTED' }));
       return;
     }
     if (origin) {
@@ -298,6 +389,11 @@ export const server = http.createServer((req, res) => {
     if (!presented || expectedBuffer.length !== presentedBuffer.length || !timingSafeEqual(expectedBuffer, presentedBuffer)) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ success: false, errorCode: 'ANI_BRIDGE_TOKEN_INVALID' }));
+      return;
+    }
+
+    if (!isAniRoute) {
+      handleCatalogSheetRequest(req, res, pathname);
       return;
     }
 

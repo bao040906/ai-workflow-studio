@@ -34,8 +34,8 @@ Each `PipelineRun` stores source/SKU, batch/job/idempotency identifiers, state, 
 - Product-catalog upserts must preserve approval, completed state, and output paths.
 - Never resubmit an ambiguous provider task until the existing `jobId` is reconciled.
 - Record download/FFmpeg errors per product; retry only that stage and preserve the validated 1080p source.
-- Until the Sheet/website connector exists, IndexedDB is the extension's durable idempotency lock; the Sheet is its operational mirror.
+- IndexedDB is the local catalog and idempotency ledger. The Google Apps Script mirror is configured separately in the local bridge and can be retried without exposing Shopify or Google secrets to the extension.
 
 ## Operational Sheet mapping
 
-Keep the `Sheet vận hành` row keyed by `productKey` and `batchId`, with distinct columns for `jobId`, `idempotencyKey`, approval state, output directory, final path, error code, error stage, error detail, and update time. Never overwrite an approved/final row with a catalog refresh; append a new batch only after the previous run reaches `FINAL`.
+Keep the `Sheet vận hành` row keyed by `productKey` and `batchId`, with distinct columns for `jobId`, `idempotencyKey`, approval state, output directory, final path, error code, error stage, error detail, and update time. Catalog sync upserts by source variant identity, preserves operational fields for the same source+SKU, retains rows absent from the latest snapshot, and appends new products. Never overwrite an approved/final row with a catalog refresh; append a new batch only after the previous run reaches `FINAL`.

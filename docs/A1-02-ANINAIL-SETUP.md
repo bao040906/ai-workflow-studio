@@ -28,9 +28,10 @@ The Shopify app and store must be in the same Shopify organization for this clie
 
 ## Connect and sync
 
-1. Reload AI Workflow Studio version **1.6.76** from the browser's extensions page.
+1. Reload AI Workflow Studio version **1.6.81** from the browser's extensions page.
 2. Open extension **Settings → Agent 1 · A1-02 Ani Nail catalog**.
 3. Paste `ANINAIL_BRIDGE_TOKEN` into **Khóa kết nối local MCP bridge**, then save settings.
 4. Select **Kiểm tra API**. If it succeeds, select **Đồng bộ catalog Ani** and review the eligible, missing-SKU, and duplicate-SKU counts.
+5. To mirror the catalog into the operations Sheet, complete the Google Apps Script steps in [A1-01/A1-02 Google Sheet setup](A1-GOOGLE-SHEETS-SETUP.md), then select **Kiểm tra Google Sheet** and **Ghi catalog Ani vào Sheet**.
 
 Only the local bridge token is stored by the extension and it is excluded from backups. The connector rejects any Shopify token whose granted scopes aren't exactly `read_products`; client credentials are exchanged for a short-lived Shopify token at runtime and the token is never returned to the extension UI.
