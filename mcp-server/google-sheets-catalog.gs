@@ -1,10 +1,12 @@
 /**
- * AI Workflow Studio catalog mirror (A1-01/A1-02).
+ * AI Workflow Studio Google Sheets catalog writer (A1-03; Ani A1-02 + Dragon A1-01).
  * Deploy as a Google Apps Script Web App. The API token is stored in Script Properties.
  */
 const STAGE_TAB = '__A1_Catalog_Staging';
 const HEADER_ROW = 4;
 const FIRST_DATA_ROW = 5;
+const MIN_SYNC_TOKEN_LENGTH = 32;
+const MAX_SYNC_CHUNKS = 2000;
 const BASE_HEADERS = [
   'Chọn', 'Nguồn', 'SKU', 'Product key', 'Tên sản phẩm', 'URL sản phẩm', 'URL ảnh gốc', 'Hash ảnh',
   'Batch ID', 'Job ID', 'Idempotency key', 'Trạng thái', 'Trạng thái duyệt', 'Video nháp URL',
@@ -24,7 +26,8 @@ function doPost(e) {
     const body = JSON.parse(e && e.postData && e.postData.contents || '{}');
     const props = PropertiesService.getScriptProperties();
     const expected = props.getProperty('A1_SYNC_TOKEN') || '';
-    if (!expected || !safeEqual(String(body.token || ''), expected)) return json({ success: false, errorCode: 'CATALOG_SHEET_TOKEN_INVALID' });
+    if (expected.length < MIN_SYNC_TOKEN_LENGTH) return json({ success: false, errorCode: 'CATALOG_SHEET_TOKEN_NOT_CONFIGURED' });
+    if (!safeEqual(String(body.token || ''), expected)) return json({ success: false, errorCode: 'CATALOG_SHEET_TOKEN_INVALID' });
     const spreadsheetId = props.getProperty('A1_SHEET_ID') || '';
     const sheetName = props.getProperty('A1_SHEET_NAME') || 'Sheet vận hành';
     if (!spreadsheetId) return json({ success: false, errorCode: 'CATALOG_SHEET_ID_NOT_CONFIGURED' });
@@ -33,6 +36,7 @@ function doPost(e) {
       const ss = SpreadsheetApp.openById(spreadsheetId);
       const sheet = ss.getSheetByName(sheetName);
       if (!sheet) return json({ success: false, errorCode: 'CATALOG_SHEET_TAB_NOT_FOUND' });
+      validateOperationsHeaders(sheet);
       return json({ success: true, result: { spreadsheetTitle: ss.getName(), sheetName } });
     }
     lock.waitLock(20000);
@@ -44,6 +48,18 @@ function doPost(e) {
   } finally {
     if (lock.hasLock()) lock.releaseLock();
   }
+}
+
+/** Run once from the Apps Script editor to grant/check access before deployment. */
+function authorizeA1SheetsAccess() {
+  const props = PropertiesService.getScriptProperties();
+  const spreadsheetId = props.getProperty('A1_SHEET_ID') || '';
+  const sheetName = props.getProperty('A1_SHEET_NAME') || 'Sheet vận hành';
+  if (!spreadsheetId) throw new Error('CATALOG_SHEET_ID_NOT_CONFIGURED');
+  const sheet = SpreadsheetApp.openById(spreadsheetId).getSheetByName(sheetName);
+  if (!sheet) throw new Error('CATALOG_SHEET_TAB_NOT_FOUND');
+  validateOperationsHeaders(sheet);
+  Logger.log('Google Sheet access and A:V headers are ready.');
 }
 
 function json(value) {
@@ -63,10 +79,13 @@ function stageBatch(body, props, spreadsheetId) {
   const chunkIndex = Number(body.chunkIndex);
   const totalChunks = Number(body.totalChunks);
   const rows = body.rows;
-  if (!syncId || !sourceKey || !Number.isInteger(chunkIndex) || !Number.isInteger(totalChunks) || totalChunks < 1 || !Array.isArray(rows) || rows.length > 1000) {
+  if (!syncId || !sourceKey || !Number.isInteger(chunkIndex) || !Number.isInteger(totalChunks) ||
+      chunkIndex < 0 || totalChunks < 1 || totalChunks > MAX_SYNC_CHUNKS || chunkIndex >= totalChunks ||
+      !Array.isArray(rows) || rows.length > 1000) {
     throw new Error('CATALOG_SHEET_BATCH_INVALID');
   }
   if (rows.some(row => !row || row.sourceKey !== sourceKey || !row.id || !row.sourceVariantId)) throw new Error('CATALOG_SHEET_ROW_INVALID');
+  if (new Set(rows.map(row => String(row.id))).size !== rows.length) throw new Error('CATALOG_SHEET_ROW_INVALID');
 
   const activeId = props.getProperty('A1_ACTIVE_SYNC_ID') || '';
   const digest = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify(rows)));
@@ -112,8 +131,10 @@ function stageBatch(body, props, spreadsheetId) {
 
 function finalizeSync(body, props, spreadsheetId, sheetName) {
   const syncId = String(body.syncId || '');
+  if (!syncId) throw new Error('CATALOG_SHEET_SYNC_NOT_FOUND');
   if (props.getProperty('A1_COMPLETED_SYNC_ID') === syncId) return JSON.parse(props.getProperty('A1_COMPLETED_SYNC_RESULT') || '{}');
-  if (!syncId || props.getProperty('A1_ACTIVE_SYNC_ID') !== syncId) throw new Error('CATALOG_SHEET_SYNC_NOT_FOUND');
+  if (props.getProperty('A1_ACTIVE_SYNC_ID') !== syncId) throw new Error('CATALOG_SHEET_SYNC_NOT_FOUND');
+  if (String(body.sourceKey || '') !== String(props.getProperty('A1_ACTIVE_SOURCE') || '')) throw new Error('CATALOG_SHEET_SYNC_MISMATCH');
   const totalChunks = Number(props.getProperty('A1_TOTAL_CHUNKS'));
   if (Number(body.totalChunks) !== totalChunks || Number(props.getProperty('A1_NEXT_CHUNK')) !== totalChunks) throw new Error('CATALOG_SHEET_SYNC_INCOMPLETE');
 
@@ -132,16 +153,15 @@ function finalizeSync(body, props, spreadsheetId, sheetName) {
   const oldRows = lastRow >= FIRST_DATA_ROW ? sheet.getRange(FIRST_DATA_ROW, 1, lastRow - FIRST_DATA_ROW + 1, 25).getValues() : [];
   const rowByItemId = new Map();
   const rowByProductKey = new Map();
-  const merged = [];
+  // Keep row positions intact. Compacting blank rows here can shift jobs/statuses
+  // onto another product and leave the previous last row duplicated in the Sheet.
+  const merged = oldRows.map(row => [...row]);
   for (let i = 0; i < oldRows.length; i++) {
     const row = [...oldRows[i]];
-    if (row.every(value => value === '' || value === null)) continue;
-    const mergedIndex = merged.length;
-    merged.push(row);
     const catalogItemId = String(row[22] || '');
     const productKey = String(row[3] || '');
-    if (catalogItemId) rowByItemId.set(catalogItemId, mergedIndex);
-    if (productKey) rowByProductKey.set(productKey, mergedIndex);
+    if (catalogItemId) rowByItemId.set(catalogItemId, i);
+    if (productKey) rowByProductKey.set(productKey, i);
   }
   const seen = new Set();
   let inserted = 0;
@@ -189,7 +209,6 @@ function finalizeSync(body, props, spreadsheetId, sheetName) {
   for (const row of merged) {
     if (String(row[1] || '') === sourceKey && !seen.has(String(row[22] || ''))) row[24] = false;
     else if (String(row[1] || '') !== sourceKey) retained++;
-    else if (!seen.has(String(row[22] || ''))) retained++;
   }
   if (merged.length) {
     ensureRowCapacity(sheet, FIRST_DATA_ROW + merged.length - 1);
@@ -210,11 +229,18 @@ function finalizeSync(body, props, spreadsheetId, sheetName) {
 
 function ensureOperationsHeaders(sheet) {
   ensureColumnCapacity(sheet, BASE_HEADERS.length + EXTRA_HEADERS.length);
+  validateOperationsHeaders(sheet);
+  sheet.getRange(HEADER_ROW, BASE_HEADERS.length + 1, 1, EXTRA_HEADERS.length).setValues([EXTRA_HEADERS]);
+}
+
+function validateOperationsHeaders(sheet) {
+  if (sheet.getMaxColumns() < BASE_HEADERS.length || sheet.getMaxRows() < HEADER_ROW) {
+    throw new Error('CATALOG_SHEET_HEADERS_MISMATCH');
+  }
   const current = sheet.getRange(HEADER_ROW, 1, 1, BASE_HEADERS.length).getDisplayValues()[0];
   const normalized = current.map(value => String(value || '').trim().toLowerCase());
   const expected = BASE_HEADERS.map(value => value.toLowerCase());
   if (normalized.some((value, i) => value !== expected[i])) throw new Error('CATALOG_SHEET_HEADERS_MISMATCH');
-  sheet.getRange(HEADER_ROW, BASE_HEADERS.length + 1, 1, EXTRA_HEADERS.length).setValues([EXTRA_HEADERS]);
 }
 
 function getStagingSheet(ss) {
@@ -235,3 +261,4 @@ function ensureColumnCapacity(sheet, requiredLastColumn) {
   const current = sheet.getMaxColumns();
   if (current < requiredLastColumn) sheet.insertColumnsAfter(current, requiredLastColumn - current);
 }
+

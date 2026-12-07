@@ -39,20 +39,29 @@ const MAX_SHEET_BODY_BYTES = 8 * 1024 * 1024;
 
 async function postGoogleAppsScript(url, payload) {
   let target = url;
+  let method = 'POST';
+  let body = JSON.stringify(payload);
   for (let hop = 0; hop < 4; hop++) {
     const response = await fetch(target, {
-      method: 'POST',
+      method,
       redirect: 'manual',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      headers: method === 'POST' ? { 'Content-Type': 'application/json' } : {},
+      body: method === 'POST' ? body : undefined,
       signal: AbortSignal.timeout(120_000),
     });
     if (![301, 302, 303, 307, 308].includes(response.status)) return response;
     const location = response.headers.get('location');
     if (!location) throw new Error('CATALOG_SHEET_REDIRECT_INVALID');
     const redirected = new URL(location, target);
-    if (!['script.google.com', 'script.googleusercontent.com'].includes(redirected.hostname)) {
+    if (redirected.protocol !== 'https:' || !['script.google.com', 'script.googleusercontent.com'].includes(redirected.hostname)) {
       throw new Error('CATALOG_SHEET_REDIRECT_REJECTED');
+    }
+    // Apps Script ContentService redirects the completed response to a one-time
+    // googleusercontent URL. Match Fetch's POST redirect rules: 301/302/303
+    // switch to GET; 307/308 preserve the original request body.
+    if ([301, 302, 303].includes(response.status)) {
+      method = 'GET';
+      body = undefined;
     }
     target = redirected.href;
   }
@@ -516,3 +525,4 @@ if (process.env.NODE_ENV !== 'test') {
     console.error(`[MCP Bridge] HTTP Server listening on http://${HOST}:${PORT}`);
   });
 }
+
