@@ -3,6 +3,8 @@ import { getSettings, saveSettings, ExtensionSettings, DEFAULT_SETTINGS } from '
 import { setLanguage } from '../../shared/i18n';
 import { db } from '../../storage/db';
 import { syncAniNailCatalog, testAniNailConnection } from '../../integrations/aninail/shopifyAdmin';
+import { importDragonCatalog } from '../../integrations/catalog/catalogImport';
+import { syncCatalogToGoogleSheet, testGoogleSheetBridge } from '../../integrations/catalog/googleSheetSync';
 import { Save, Download, Upload, Shield, Globe, Moon, Sun, Cpu, RefreshCw, Database, CheckCircle2 } from 'lucide-react';
 
 function aniErrorMessage(code: string): string {
@@ -38,6 +40,29 @@ function aniErrorMessage(code: string): string {
     ANI_SHOPIFY_GRAPHQL_QUERY_FAILED: 'Shopify không nhận truy vấn catalog; kiểm tra quyền API và thử lại.',
     ANI_SHOPIFY_CATALOG_LIMIT_EXCEEDED: 'Shopify catalog vượt ngưỡng bảo vệ 100.000 sản phẩm.',
     ANI_SHOPIFY_VARIANT_LIMIT_EXCEEDED: 'Catalog vượt ngưỡng bảo vệ 1.000.000 biến thể.',
+    CATALOG_BRIDGE_TOKEN_REQUIRED: 'Nhập khóa kết nối MCP bridge trước khi đồng bộ Google Sheet.',
+    CATALOG_BRIDGE_UNAVAILABLE: 'Không gọi được bridge tại 127.0.0.1:8765. Mở trang bridge và kiểm tra nó còn chạy.',
+    CATALOG_SHEET_NOT_CONFIGURED: 'Chưa cấu hình Google Apps Script Web App và token trong mcp-server/.env.',
+    CATALOG_SHEET_CONFIG_INVALID: 'URL Apps Script phải là HTTPS và kết thúc bằng /macros/s/.../exec.',
+    CATALOG_SHEET_ID_NOT_CONFIGURED: 'Apps Script chưa có Spreadsheet ID trong Script Properties.',
+    CATALOG_SHEET_TOKEN_INVALID: 'Token trong bridge và Apps Script không trùng nhau.',
+    CATALOG_SHEET_TAB_NOT_FOUND: 'Không tìm thấy tab Sheet vận hành. Kiểm tra A1_SHEET_NAME trong Apps Script.',
+    CATALOG_SHEET_HEADERS_MISMATCH: 'Tiêu đề hàng 4 của Sheet vận hành chưa khớp mẫu dự án; dữ liệu chưa được ghi.',
+    CATALOG_SHEET_SYNC_INCOMPLETE: 'Thiếu một số lô dữ liệu; Sheet cũ được giữ nguyên. Hãy chạy đồng bộ lại.',
+    CATALOG_SHEET_BATCH_TOO_LARGE: 'Lô gửi lên quá lớn. Cập nhật bridge mới nhất rồi thử lại.',
+    CATALOG_SHEET_NO_CURRENT_ROWS: 'Nguồn này chưa có catalog trong lần đồng bộ gần nhất.',
+    CATALOG_SHEET_REQUEST_REJECTED: 'Google Apps Script từ chối yêu cầu; kiểm tra quyền triển khai và cấu hình Sheet.',
+    CATALOG_SHEET_BATCH_INVALID: 'Bridge nhận lô dữ liệu Sheet không hợp lệ.',
+    CATALOG_SHEET_ROW_INVALID: 'Một sản phẩm thiếu mã định danh ổn định; Sheet chưa được cập nhật.',
+    CATALOG_SHEET_SYNC_NOT_STARTED: 'Lượt staging chưa bắt đầu. Chạy đồng bộ lại từ đầu.',
+    CATALOG_SHEET_SYNC_MISMATCH: 'Các lô không thuộc cùng một lượt đồng bộ. Dữ liệu cũ vẫn được giữ.',
+    CATALOG_SHEET_CHUNK_CONFLICT: 'Lô retry khác với dữ liệu đã nhận. Hãy chạy đồng bộ mới từ đầu.',
+    CATALOG_SHEET_CHUNK_OUT_OF_ORDER: 'Lô staging đến sai thứ tự. Hãy chạy đồng bộ mới từ đầu.',
+    CATALOG_SHEET_SYNC_NOT_FOUND: 'Không tìm thấy lượt staging cần commit. Hãy chạy đồng bộ lại.',
+    CATALOG_SHEET_SYNC_EMPTY: 'Lượt đồng bộ không có sản phẩm.',
+    DRAGON_IMPORT_INVALID_FILE: 'Không đọc được tệp. Chọn CSV hoặc JSON hợp lệ.',
+    DRAGON_IMPORT_EMPTY: 'Tệp không có sản phẩm nào để nhập.',
+    DRAGON_IMPORT_EXPECTS_ARRAY: 'JSON phải chứa danh sách trong mảng products, items hoặc data.',
   };
   const [baseCode, diagnostic] = code.split('|', 2);
   const message = messages[baseCode] || baseCode;
@@ -50,9 +75,24 @@ export function SettingsTab() {
   const [aniBusy, setAniBusy] = useState(false);
   const [aniMessage, setAniMessage] = useState('');
   const [aniSync, setAniSync] = useState<any>(null);
+  const [dragonBusy, setDragonBusy] = useState(false);
+  const [dragonMessage, setDragonMessage] = useState('');
+  const [dragonSync, setDragonSync] = useState<any>(null);
+  const [sheetBusy, setSheetBusy] = useState(false);
+  const [sheetMessage, setSheetMessage] = useState('');
 
   useEffect(() => {
     loadSettings();
+    void db.catalog_products.where('sourceKey').equals('dragonnail.com').and(row => row.inLatestSync).toArray().then(rows => {
+      if (!rows.length) return;
+      setDragonSync({
+        fetched: rows.length,
+        eligible: rows.filter(row => row.selectionEligible).length,
+        missingSku: rows.filter(row => row.skuMatchStatus === 'missing').length,
+        duplicateSku: rows.filter(row => row.skuMatchStatus === 'duplicate').length,
+      });
+      setDragonMessage(`Đã nạp ${rows.length.toLocaleString()} biến thể Dragon trong catalog cục bộ.`);
+    }).catch(error => console.warn('[Dragon catalog] local snapshot read failed', error));
   }, []);
 
   const loadSettings = async () => {
@@ -92,6 +132,50 @@ export function SettingsTab() {
       setAniMessage(`Chưa hoàn tất: ${aniErrorMessage(String(error?.message || error).replace(/^Error: /, ''))}`);
     } finally {
       setAniBusy(false);
+    }
+  };
+
+  const handleDragonImport = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setDragonBusy(true);
+    setDragonMessage(`Đang đọc ${file.name}…`);
+    try {
+      const result = await importDragonCatalog(file);
+      setDragonSync(result);
+      setDragonMessage(`Đã nạp ${result.fetched.toLocaleString()} biến thể Dragon vào catalog cục bộ.`);
+    } catch (error: any) {
+      setDragonMessage(`Chưa hoàn tất: ${aniErrorMessage(String(error?.message || error).replace(/^Error: /, ''))}`);
+    } finally {
+      setDragonBusy(false);
+    }
+  };
+
+  const runSheetAction = async (source: 'aninail.com' | 'dragonnail.com' | 'test') => {
+    setSheetBusy(true);
+    setSheetMessage(source === 'test' ? 'Đang kiểm tra Google Sheet…' : `Đang ghi ${source} vào Sheet vận hành…`);
+    try {
+      const token = settings.aninailBridge?.token?.trim() || '';
+      if (source === 'test') {
+        const request = testGoogleSheetBridge(token);
+        await saveSettings(settings);
+        const result = await request;
+        setSheetMessage(`Đã kết nối Sheet “${result.spreadsheetTitle}” · tab ${result.sheetName}.`);
+      } else {
+        // Make the first loopback fetch in the click path so Chromium can grant Local Network Access.
+        const connectionRequest = testGoogleSheetBridge(token);
+        await saveSettings(settings);
+        await connectionRequest;
+        const result = await syncCatalogToGoogleSheet(source, token, (done, total) => {
+          setSheetMessage(`Đang ghi ${source} vào Sheet vận hành… ${done.toLocaleString()}/${total.toLocaleString()} biến thể.`);
+        });
+        setSheetMessage(`Đã ghi Sheet: ${result.inserted.toLocaleString()} mới · ${result.updated.toLocaleString()} cập nhật · ${result.retained.toLocaleString()} dòng cũ được giữ.`);
+      }
+    } catch (error: any) {
+      setSheetMessage(`Chưa hoàn tất: ${aniErrorMessage(String(error?.message || error).replace(/^Error: /, ''))}`);
+    } finally {
+      setSheetBusy(false);
     }
   };
 
@@ -252,6 +336,10 @@ export function SettingsTab() {
           <button className="btn btn-secondary" disabled={aniBusy} onClick={() => void runAniAction('ANINAIL_SHOPIFY_TEST')}><CheckCircle2 size={13} /> Kiểm tra API</button>
           <button className="btn btn-primary" disabled={aniBusy} onClick={() => void runAniAction('ANINAIL_SHOPIFY_SYNC')}><RefreshCw size={13} /> Đồng bộ catalog Ani</button>
         </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button className="btn btn-secondary" disabled={sheetBusy} onClick={() => void runSheetAction('test')}><CheckCircle2 size={13} /> Kiểm tra Google Sheet</button>
+          <button className="btn btn-primary" disabled={sheetBusy} onClick={() => void runSheetAction('aninail.com')}><Upload size={13} /> Ghi catalog Ani vào Sheet</button>
+        </div>
         <p style={{ fontSize: 10, color: '#a8b7ad', margin: 0, lineHeight: 1.5 }}>Yêu cầu được gửi trực tiếp khi bạn bấm nút. Nếu trình duyệt hỏi quyền truy cập mạng cục bộ/loopback, chọn Cho phép.</p>
         {aniBusy && <p style={{ fontSize: 10, color: '#d6e7d9', margin: 0 }}>{aniMessage}</p>}
         {!aniBusy && aniMessage && <p role="status" style={{ fontSize: 10, color: aniMessage.startsWith('Chưa') ? '#fca5a5' : '#a7f3c0', margin: 0, lineHeight: 1.5 }}>{aniMessage}</p>}
@@ -259,6 +347,27 @@ export function SettingsTab() {
           <div>Đủ điều kiện chọn: {aniSync.eligible} · SKU thiếu: {aniSync.missingSku} · SKU trùng cần rà soát: {aniSync.duplicateSku}</div>
           {aniSync.sample?.slice(0, 5).map((item: any, index: number) => <div key={`${item.sku}-${index}`}>• {item.title}{item.variantTitle ? ` / ${item.variantTitle}` : ''} — {item.sku || 'thiếu SKU'} ({item.skuMatchStatus})</div>)}
         </div>}
+        {sheetMessage && <p role="status" style={{ fontSize: 10, color: sheetMessage.startsWith('Chưa') ? '#fca5a5' : '#a7f3c0', margin: 0, lineHeight: 1.5 }}>{sheetMessage}</p>}
+        <p style={{ fontSize: 9, color: '#94a3b8', margin: 0, lineHeight: 1.4 }}>Google Sheet dùng Apps Script đặt trong <code>mcp-server/.env</code>; token không đưa vào extension. Đồng bộ staging theo lô rồi mới commit để lượt chưa xong không làm đổi Sheet.</p>
+      </div>
+
+      {/* Agent 1 / A1-01 Dragon Catalog */}
+      <div style={{ background: '#17251e', padding: 10, borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 8, border: '1px solid #28543a' }}>
+        <h3 style={{ fontSize: 12, fontWeight: 600, color: '#a7f3c0', margin: 0 }}><Database size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} />Agent 1 · A1-01 Dragon catalog</h3>
+        <p style={{ fontSize: 10, color: '#a8b7ad', margin: 0, lineHeight: 1.5 }}>
+          Tạm nhập bản xuất CSV/JSON từ Dragon vào cùng schema Ani để rà SKU và ảnh. Kết nối API Dragon sẽ cắm vào adapter này sau khi có URL/phương thức xác thực; chưa tự quét website.
+        </p>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <label className="btn btn-secondary" style={{ cursor: dragonBusy ? 'wait' : 'pointer', opacity: dragonBusy ? 0.6 : 1 }}>
+            <Upload size={13} /> Nhập catalog Dragon (.csv/.json)
+            <input type="file" accept=".csv,.json,text/csv,application/json" onChange={handleDragonImport} disabled={dragonBusy} style={{ display: 'none' }} />
+          </label>
+          <button className="btn btn-primary" disabled={sheetBusy || !dragonSync} onClick={() => void runSheetAction('dragonnail.com')}><Upload size={13} /> Ghi Dragon vào Sheet</button>
+        </div>
+        {dragonBusy && <p style={{ fontSize: 10, color: '#d6e7d9', margin: 0 }}>{dragonMessage}</p>}
+        {!dragonBusy && dragonMessage && <p role="status" style={{ fontSize: 10, color: dragonMessage.startsWith('Chưa') ? '#fca5a5' : '#a7f3c0', margin: 0, lineHeight: 1.5 }}>{dragonMessage}</p>}
+        {dragonSync && <p style={{ fontSize: 10, color: '#d6e7d9', margin: 0 }}>Đủ điều kiện chọn: {dragonSync.eligible.toLocaleString()} · SKU thiếu: {dragonSync.missingSku.toLocaleString()} · SKU trùng: {dragonSync.duplicateSku.toLocaleString()}</p>}
+        <p style={{ fontSize: 9, color: '#94a3b8', margin: 0, lineHeight: 1.4 }}>A1-01 nhập tệp hiện chạy được; gọi Dragon API cần cắm cấu hình riêng sau khi có thông tin kết nối.</p>
       </div>
 
       {/* Backup & Restore */}
