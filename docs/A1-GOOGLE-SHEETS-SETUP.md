@@ -27,6 +27,6 @@ Keep `GOOGLE_SHEETS_SYNC_TOKEN` in Apps Script properties and the local `.env`; 
 
 ## 3. Verify and write
 
-In extension Settings, paste the existing local bridge token, press **Kiểm tra Google Sheet**, then use **Ghi catalog Ani vào Sheet** or **Ghi Dragon vào Sheet**. Dragon must first be imported from a CSV/JSON export. The Sheet writer upserts by source variant identity, preserves user selections and job/output fields for the same product key, retains rows absent from the latest source snapshot, and disables selection for missing/duplicate SKUs.
+In extension Settings, paste the local bridge token, press **Kiểm tra Google Sheet**, then use **Ghi catalog Ani vào Sheet** or **Ghi Dragon vào Sheet**. Dragon can first be synced from its configured read-only API or imported from CSV/JSON. The Sheet writer upserts by source variant identity, preserves user selections and job/output fields for the same product key, retains rows absent from the latest source snapshot, and disables selection for missing/duplicate SKUs.
 
 The API is not considered connected until the extension reports the target spreadsheet and tab, and a real catalog sync has completed. Google Apps Script may require you to authorize its Sheet access during the first run.

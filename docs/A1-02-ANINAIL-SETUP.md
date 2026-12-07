@@ -2,6 +2,10 @@
 
 The connector reads products and variants through Shopify Admin GraphQL, normalizes the catalog into the shared A1 schema, and stores it in the extension's IndexedDB. Active, available variants with one unique SKU are eligible; missing or duplicate SKUs remain visible for review.
 
+## Current progress
+
+The Ani Nail Shopify `read_products` connection and catalog sync have been verified. The latest reported local snapshot contained 71,741 variants; missing and duplicate SKUs remain marked for review. Sheet upsert is tracked separately as A1-03: its bridge and Apps Script code are ready, but the Apps Script Web App and local Sheet URL/token still need to be configured before a real Sheet write can be confirmed.
+
 ## Create the Shopify app
 
 1. Open the [Shopify Dev Dashboard](https://dev.shopify.com/dashboard) and create an app with **Start from Dev Dashboard**.
@@ -28,7 +32,7 @@ The Shopify app and store must be in the same Shopify organization for this clie
 
 ## Connect and sync
 
-1. Reload AI Workflow Studio version **1.6.81** from the browser's extensions page.
+1. Reload AI Workflow Studio version **1.6.82** from the browser's extensions page.
 2. Open extension **Settings → Agent 1 · A1-02 Ani Nail catalog**.
 3. Paste `ANINAIL_BRIDGE_TOKEN` into **Khóa kết nối local MCP bridge**, then save settings.
 4. Select **Kiểm tra API**. If it succeeds, select **Đồng bộ catalog Ani** and review the eligible, missing-SKU, and duplicate-SKU counts.

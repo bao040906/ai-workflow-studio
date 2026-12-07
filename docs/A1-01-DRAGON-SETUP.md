@@ -10,10 +10,26 @@ Rows with missing or repeated SKUs stay visible in the catalog but are not eligi
 
 ## Dragon API connector
 
-The source-specific API is intentionally not guessed. Before enabling a live Dragon API connector, configure its official endpoint and read-only authentication method in the local bridge adapter. Keep its secret in `mcp-server/.env`, map its pagination and image fields into the shared catalog contract, and preserve the same snapshot/duplicate checks. Do not add credentials to extension storage, the Canvas, GitHub, or backups.
+The extension now has **Kiểm tra API Dragon** and **Đồng bộ API Dragon** beside the CSV/JSON import. It calls a read-only HTTPS REST/JSON endpoint through the local bridge, converts products and variants into the same catalog schema as Ani, tracks paging, and applies the same missing/duplicate-SKU review. The API token never enters extension storage.
 
-The currently known Dragon site key is `dragonnail.com`; replace it in the adapter only if the actual catalog API belongs to a different host.
+Set these values in `mcp-server/.env` using `aninail.env.example` as the template:
+
+```ini
+DRAGON_API_URL=https://<official-api-host>/<read-only-products-endpoint>
+DRAGON_API_TOKEN=<local-read-only-token>
+DRAGON_API_AUTH_HEADER=Authorization
+DRAGON_API_AUTH_SCHEME=Bearer
+DRAGON_API_PAGE_PARAM=page
+DRAGON_API_LIMIT_PARAM=limit
+DRAGON_API_PAGE_SIZE=100
+DRAGON_API_ITEMS_PATH=
+DRAGON_API_NEXT_PATH=
+```
+
+Use the API provider's documented read-only URL and auth header. If it uses an API key header, set `DRAGON_API_AUTH_HEADER` (for example `X-API-Key`) and leave `DRAGON_API_AUTH_SCHEME` empty. If the response nests its records, set `DRAGON_API_ITEMS_PATH` (for example `data.products`); if it returns a `next` URL, the default auto-detection handles it, or set `DRAGON_API_NEXT_PATH` to the provider's next-link field. Set either page/limit parameter to blank when the endpoint does not support it. Restart the bridge after changing `.env`.
+
+The connector intentionally does not guess Dragon's real URL or credentials. Once those arrive, run **Kiểm tra API Dragon** first; then sync and inspect the returned counts before sending the snapshot to the shared Sheet.
 
 ## Google Sheet
 
-Set up the shared Sheet writer once using [A1-01/A1-02 Google Sheet setup](A1-GOOGLE-SHEETS-SETUP.md). The Dragon export and future API connector use that same writer.
+Set up the shared Sheet writer once using [A1-01/A1-02 Google Sheet setup](A1-GOOGLE-SHEETS-SETUP.md). Both Dragon API/CSV imports and Ani use that same writer.

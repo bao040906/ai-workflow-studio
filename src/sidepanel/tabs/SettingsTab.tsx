@@ -4,6 +4,7 @@ import { setLanguage } from '../../shared/i18n';
 import { db } from '../../storage/db';
 import { syncAniNailCatalog, testAniNailConnection } from '../../integrations/aninail/shopifyAdmin';
 import { importDragonCatalog } from '../../integrations/catalog/catalogImport';
+import { syncDragonCatalog, testDragonCatalogConnection } from '../../integrations/catalog/dragonApi';
 import { syncCatalogToGoogleSheet, testGoogleSheetBridge } from '../../integrations/catalog/googleSheetSync';
 import { Save, Download, Upload, Shield, Globe, Moon, Sun, Cpu, RefreshCw, Database, CheckCircle2 } from 'lucide-react';
 
@@ -15,7 +16,7 @@ function aniErrorMessage(code: string): string {
     ANI_BRIDGE_UNAVAILABLE_GRANTED: 'Quyền loopback đã được cấp nhưng extension chưa gọi được bridge. Mở http://127.0.0.1:8765/ để xác nhận bridge đang chạy và kiểm tra quyền truy cập site của extension.',
     ANI_BRIDGE_UNAVAILABLE_PROMPT: 'Trình duyệt chưa cấp quyền loopback. Bấm lại nút để kích hoạt yêu cầu; nếu không hiện hộp thoại, mở chrome://settings/content/localNetworkAccess và đặt Loopback network thành Allow.',
     ANI_BRIDGE_UNAVAILABLE_UNKNOWN: 'Không gọi được bridge tại 127.0.0.1:8765. Kiểm tra bridge ở http://127.0.0.1:8765/; nếu trang báo đang chạy, mở chrome://settings/content/localNetworkAccess và cho phép Loopback network.',
-    ANI_BRIDGE_NOT_CONFIGURED: 'Chưa cấu hình Ani Nail trong tệp mcp-server/.env.',
+    ANI_BRIDGE_NOT_CONFIGURED: 'Chưa đặt ANINAIL_BRIDGE_TOKEN trong mcp-server/.env.',
     ANI_BRIDGE_TOKEN_INVALID: 'Khóa kết nối không khớp với MCP bridge.',
     ANI_SHOPIFY_TOKEN_TIMEOUT: 'Shopify không phản hồi khi cấp token trong thời hạn cho phép. Kiểm tra mạng của máy đang chạy bridge rồi thử lại.',
     ANI_SHOPIFY_API_TIMEOUT: 'Shopify không trả đầy đủ dữ liệu API trong thời hạn cho phép. Thử lại sau hoặc kiểm tra kết nối internet của máy chạy bridge.',
@@ -63,6 +64,39 @@ function aniErrorMessage(code: string): string {
     DRAGON_IMPORT_INVALID_FILE: 'Không đọc được tệp. Chọn CSV hoặc JSON hợp lệ.',
     DRAGON_IMPORT_EMPTY: 'Tệp không có sản phẩm nào để nhập.',
     DRAGON_IMPORT_EXPECTS_ARRAY: 'JSON phải chứa danh sách trong mảng products, items hoặc data.',
+    DRAGON_BRIDGE_TOKEN_REQUIRED: 'Nhập khóa local MCP bridge dùng trong mcp-server/.env.',
+    DRAGON_BRIDGE_TOKEN_INVALID: 'Khóa local MCP bridge không khớp với mcp-server/.env.',
+    CATALOG_BRIDGE_TOKEN_INVALID: 'Khóa kết nối local MCP bridge không khớp với bridge.',
+    DRAGON_LOOPBACK_ACCESS_DENIED: 'Trình duyệt đang chặn quyền truy cập bridge cục bộ. Cho phép loopback cho AI Workflow Studio rồi thử lại.',
+    DRAGON_BRIDGE_UNAVAILABLE_DENIED: 'Trình duyệt đang chặn quyền truy cập bridge cục bộ. Cho phép loopback cho AI Workflow Studio rồi thử lại.',
+    DRAGON_BRIDGE_UNAVAILABLE_PROMPT: 'Bấm lại nút để cấp quyền truy cập mạng cục bộ cho extension.',
+    DRAGON_BRIDGE_UNAVAILABLE_GRANTED: 'Không gọi được bridge dù quyền loopback đã cấp. Kiểm tra http://127.0.0.1:8765/.',
+    DRAGON_BRIDGE_UNAVAILABLE_UNKNOWN: 'Không gọi được bridge tại 127.0.0.1:8765. Kiểm tra bridge và quyền loopback.',
+    DRAGON_API_NOT_CONFIGURED: 'Chưa cấu hình DRAGON_API_URL trong mcp-server/.env.',
+    DRAGON_API_URL_INVALID: 'DRAGON_API_URL phải là URL HTTPS của API catalog Dragon.',
+    DRAGON_API_AUTH_CONFIG_INVALID: 'Cấu hình tên header hoặc scheme xác thực Dragon không hợp lệ.',
+    DRAGON_API_PAGE_SIZE_INVALID: 'DRAGON_API_PAGE_SIZE phải là số nguyên từ 1 đến 500.',
+    DRAGON_API_PAGE_TOO_LARGE: 'Một trang dữ liệu Dragon vượt giới hạn 16 MB; giảm kích thước trang.',
+    DRAGON_API_AUTH_REJECTED: 'Dragon API từ chối thông tin xác thực. Kiểm tra token và header trong mcp-server/.env.',
+    DRAGON_API_RATE_LIMITED: 'Dragon API đang giới hạn lượt gọi. Đợi một lúc rồi thử lại.',
+    DRAGON_API_PRODUCTS_NOT_FOUND: 'API phản hồi JSON nhưng không thấy danh sách sản phẩm. Kiểm tra DRAGON_API_ITEMS_PATH.',
+    DRAGON_API_RESPONSE_INVALID_JSON: 'Dragon API không trả JSON hợp lệ.',
+    DRAGON_API_EMPTY_CATALOG: 'Dragon API trả về catalog rỗng; dữ liệu đồng bộ trước đó được giữ lại.',
+    DRAGON_API_PAGINATION_INVALID: 'Thông tin phân trang từ Dragon API không hợp lệ.',
+    DRAGON_API_PAGINATION_NOT_ADVANCING: 'Dragon API lặp lại cùng một trang; đã dừng để tránh ghi dữ liệu trùng.',
+    DRAGON_API_PAGE_LIMIT_EXCEEDED: 'Catalog vượt giới hạn số trang an toàn.',
+    DRAGON_API_CATALOG_LIMIT_EXCEEDED: 'Catalog Dragon vượt giới hạn bảo vệ 100.000 sản phẩm.',
+    DRAGON_API_VARIANT_LIMIT_EXCEEDED: 'Catalog Dragon vượt giới hạn bảo vệ 1.000.000 biến thể.',
+    DRAGON_API_TIMEOUT: 'Dragon API không phản hồi trong thời hạn cho phép.',
+    DRAGON_API_NETWORK_ERROR: 'Không kết nối được Dragon API từ máy đang chạy bridge.',
+    DRAGON_API_SYNC_TIMEOUT: 'Đồng bộ Dragon quá lâu và đã hết thời gian chờ. Dữ liệu cũ vẫn được giữ là snapshot gần nhất.',
+    DRAGON_BRIDGE_STREAMING_UNSUPPORTED: 'Bridge đang chạy bản cũ. Cập nhật bridge rồi khởi động lại.',
+    DRAGON_BRIDGE_STREAM_UNAVAILABLE: 'Không mở được luồng dữ liệu Dragon từ bridge.',
+    DRAGON_BRIDGE_STREAM_INVALID_JSON: 'Bridge gửi dữ liệu Dragon sai định dạng.',
+    DRAGON_BRIDGE_STREAM_INVALID_EVENT: 'Bridge gửi một sự kiện Dragon không được hỗ trợ.',
+    DRAGON_BRIDGE_STREAM_INCOMPLETE: 'Luồng Dragon bị thiếu dữ liệu; chạy lại để hoàn tất snapshot.',
+    DRAGON_BRIDGE_STREAM_INTERRUPTED: 'Luồng Dragon bị ngắt giữa chừng; kiểm tra bridge và mạng rồi thử lại.',
+    DRAGON_BRIDGE_RESPONSE_INVALID: 'Bridge trả về catalog Dragon sai nguồn hoặc thiếu mã dòng.',
   };
   const [baseCode, diagnostic] = code.split('|', 2);
   const message = messages[baseCode] || baseCode;
@@ -132,6 +166,32 @@ export function SettingsTab() {
       setAniMessage(`Chưa hoàn tất: ${aniErrorMessage(String(error?.message || error).replace(/^Error: /, ''))}`);
     } finally {
       setAniBusy(false);
+    }
+  };
+
+  const runDragonApiAction = async (action: 'test' | 'sync') => {
+    setDragonBusy(true);
+    setDragonMessage(action === 'test' ? 'Đang kiểm tra Dragon API…' : 'Đang đọc và chuẩn hóa catalog Dragon API…');
+    try {
+      const token = settings.aninailBridge?.token?.trim() || '';
+      if (action === 'test') {
+        const request = testDragonCatalogConnection(token);
+        await saveSettings(settings);
+        const result = await request;
+        setDragonMessage(`Dragon API kết nối được (${result.endpointHost}); đọc được ${result.productsOnPage.toLocaleString()} sản phẩm / ${result.variantsOnPage.toLocaleString()} biến thể ở trang đầu.`);
+      } else {
+        const request = syncDragonCatalog(token, count => {
+          setDragonMessage(`Đang đồng bộ Dragon API… đã xử lý ${count.toLocaleString()} biến thể.`);
+        });
+        await saveSettings(settings);
+        const result = await request;
+        setDragonSync(result);
+        setDragonMessage(`Đã đồng bộ ${result.fetched.toLocaleString()} biến thể từ Dragon API.`);
+      }
+    } catch (error: any) {
+      setDragonMessage(`Chưa hoàn tất: ${aniErrorMessage(String(error?.message || error).replace(/^Error: /, ''))}`);
+    } finally {
+      setDragonBusy(false);
     }
   };
 
@@ -355,8 +415,16 @@ export function SettingsTab() {
       <div style={{ background: '#17251e', padding: 10, borderRadius: 8, display: 'flex', flexDirection: 'column', gap: 8, border: '1px solid #28543a' }}>
         <h3 style={{ fontSize: 12, fontWeight: 600, color: '#a7f3c0', margin: 0 }}><Database size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} />Agent 1 · A1-01 Dragon catalog</h3>
         <p style={{ fontSize: 10, color: '#a8b7ad', margin: 0, lineHeight: 1.5 }}>
-          Tạm nhập bản xuất CSV/JSON từ Dragon vào cùng schema Ani để rà SKU và ảnh. Kết nối API Dragon sẽ cắm vào adapter này sau khi có URL/phương thức xác thực; chưa tự quét website.
+          Kết nối Dragon bằng REST/JSON GET. URL, token và phân trang chỉ lưu trong <code>mcp-server/.env</code> trên máy chạy bridge; không nhập API secret vào extension, Canvas, GitHub hay file backup. Cần URL/API contract của Dragon trước khi kiểm thử thật.
         </p>
+        <div>
+          <label style={{ fontSize: 11, color: '#a8b7ad' }}>Khóa kết nối local MCP bridge (dùng chung với Ani)</label>
+          <input type="password" autoComplete="new-password" spellCheck={false} placeholder="Nhập cùng khóa ANINAIL_BRIDGE_TOKEN trong mcp-server/.env" value={settings.aninailBridge?.token || ''} onChange={e => setSettingsState({ ...settings, aninailBridge: { token: e.target.value } })} />
+        </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button className="btn btn-secondary" disabled={dragonBusy} onClick={() => void runDragonApiAction('test')}><CheckCircle2 size={13} /> Kiểm tra API Dragon</button>
+          <button className="btn btn-primary" disabled={dragonBusy} onClick={() => void runDragonApiAction('sync')}><RefreshCw size={13} /> Đồng bộ API Dragon</button>
+        </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <label className="btn btn-secondary" style={{ cursor: dragonBusy ? 'wait' : 'pointer', opacity: dragonBusy ? 0.6 : 1 }}>
             <Upload size={13} /> Nhập catalog Dragon (.csv/.json)
@@ -367,7 +435,7 @@ export function SettingsTab() {
         {dragonBusy && <p style={{ fontSize: 10, color: '#d6e7d9', margin: 0 }}>{dragonMessage}</p>}
         {!dragonBusy && dragonMessage && <p role="status" style={{ fontSize: 10, color: dragonMessage.startsWith('Chưa') ? '#fca5a5' : '#a7f3c0', margin: 0, lineHeight: 1.5 }}>{dragonMessage}</p>}
         {dragonSync && <p style={{ fontSize: 10, color: '#d6e7d9', margin: 0 }}>Đủ điều kiện chọn: {dragonSync.eligible.toLocaleString()} · SKU thiếu: {dragonSync.missingSku.toLocaleString()} · SKU trùng: {dragonSync.duplicateSku.toLocaleString()}</p>}
-        <p style={{ fontSize: 9, color: '#94a3b8', margin: 0, lineHeight: 1.4 }}>A1-01 nhập tệp hiện chạy được; gọi Dragon API cần cắm cấu hình riêng sau khi có thông tin kết nối.</p>
+        <p style={{ fontSize: 9, color: '#94a3b8', margin: 0, lineHeight: 1.4 }}>API config: <code>DRAGON_API_URL</code>, <code>DRAGON_API_TOKEN</code>, header/scheme và page/limit trong <code>mcp-server/.env</code>. Mặc định đọc danh sách JSON ở products/items/results/data; vẫn có thể nhập CSV/JSON nếu API chưa sẵn sàng. Cấu hình ở docs/A1-01-DRAGON-SETUP.md.</p>
       </div>
 
       {/* Backup & Restore */}

@@ -11,6 +11,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { timingSafeEqual } from 'crypto';
 import { streamAniNailCatalog, testAniNailConnection } from './aninail-shopify.mjs';
+import { streamDragonCatalog, testDragonCatalogConnection } from './dragon-catalog.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -346,13 +347,14 @@ export const server = http.createServer((req, res) => {
   }
 
   const pathname = new URL(req.url || '/', `http://${HOST}:${PORT}`).pathname;
-  if (pathname.startsWith('/aninail/') || pathname.startsWith('/catalog/sheet/')) {
+  if (pathname.startsWith('/aninail/') || pathname.startsWith('/dragon/') || pathname.startsWith('/catalog/sheet/')) {
     const isAniRoute = pathname.startsWith('/aninail/');
+    const isDragonRoute = pathname.startsWith('/dragon/');
     const origin = String(req.headers.origin || '');
     const validOrigin = !origin || /^chrome-extension:\/\/[a-p]{32}$/.test(origin);
     if (!validOrigin) {
       res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify({ success: false, errorCode: isAniRoute ? 'ANI_BRIDGE_ORIGIN_REJECTED' : 'CATALOG_BRIDGE_ORIGIN_REJECTED' }));
+      res.end(JSON.stringify({ success: false, errorCode: isAniRoute ? 'ANI_BRIDGE_ORIGIN_REJECTED' : isDragonRoute ? 'DRAGON_BRIDGE_ORIGIN_REJECTED' : 'CATALOG_BRIDGE_ORIGIN_REJECTED' }));
       return;
     }
     if (origin) {
@@ -371,9 +373,12 @@ export const server = http.createServer((req, res) => {
       res.end();
       return;
     }
-    if (req.method !== 'POST' || !['/aninail/test', '/aninail/sync'].includes(pathname)) {
+    const validRoute = isAniRoute ? ['/aninail/test', '/aninail/sync'].includes(pathname)
+      : isDragonRoute ? ['/dragon/test', '/dragon/sync'].includes(pathname)
+        : ['/catalog/sheet/test', '/catalog/sheet/stage', '/catalog/sheet/finalize'].includes(pathname);
+    if (req.method !== 'POST' || !validRoute) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: false, errorCode: 'ANI_BRIDGE_ROUTE_NOT_FOUND' }));
+      res.end(JSON.stringify({ success: false, errorCode: isAniRoute ? 'ANI_BRIDGE_ROUTE_NOT_FOUND' : isDragonRoute ? 'DRAGON_BRIDGE_ROUTE_NOT_FOUND' : 'CATALOG_BRIDGE_ROUTE_NOT_FOUND' }));
       return;
     }
 
@@ -383,21 +388,21 @@ export const server = http.createServer((req, res) => {
     const presentedBuffer = Buffer.from(presented);
     if (!expected) {
       res.writeHead(503, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: false, errorCode: 'ANI_BRIDGE_NOT_CONFIGURED' }));
+      res.end(JSON.stringify({ success: false, errorCode: isAniRoute || isDragonRoute ? 'ANI_BRIDGE_NOT_CONFIGURED' : 'CATALOG_BRIDGE_TOKEN_REQUIRED' }));
       return;
     }
     if (!presented || expectedBuffer.length !== presentedBuffer.length || !timingSafeEqual(expectedBuffer, presentedBuffer)) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: false, errorCode: 'ANI_BRIDGE_TOKEN_INVALID' }));
+      res.end(JSON.stringify({ success: false, errorCode: isAniRoute ? 'ANI_BRIDGE_TOKEN_INVALID' : isDragonRoute ? 'DRAGON_BRIDGE_TOKEN_INVALID' : 'CATALOG_BRIDGE_TOKEN_INVALID' }));
       return;
     }
 
-    if (!isAniRoute) {
+    if (!isAniRoute && !isDragonRoute) {
       handleCatalogSheetRequest(req, res, pathname);
       return;
     }
 
-    if (pathname === '/aninail/sync') {
+    if (pathname === '/aninail/sync' || pathname === '/dragon/sync') {
       res.writeHead(200, {
         'Content-Type': 'application/x-ndjson; charset=utf-8',
         'Cache-Control': 'no-store',
@@ -412,11 +417,13 @@ export const server = http.createServer((req, res) => {
       };
       (async () => {
         try {
-          for await (const event of streamAniNailCatalog()) {
+          const stream = pathname === '/aninail/sync' ? streamAniNailCatalog() : streamDragonCatalog();
+          for await (const event of stream) {
             if (!await writeEvent(event)) break;
           }
         } catch (error) {
-          const errorCode = /^[A-Z0-9_]+$/.test(String(error?.message || '')) ? String(error.message) : 'ANI_BRIDGE_REQUEST_FAILED';
+          const fallback = pathname === '/aninail/sync' ? 'ANI_BRIDGE_REQUEST_FAILED' : 'DRAGON_BRIDGE_REQUEST_FAILED';
+          const errorCode = /^[A-Z0-9_]+$/.test(String(error?.message || '')) ? String(error.message) : fallback;
           await writeEvent({ type: 'error', errorCode });
         } finally {
           if (!res.destroyed) res.end();
@@ -425,13 +432,14 @@ export const server = http.createServer((req, res) => {
       return;
     }
 
-    const task = testAniNailConnection();
+    const task = isAniRoute ? testAniNailConnection() : testDragonCatalogConnection();
     task.then(result => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ success: true, result }));
     }).catch(error => {
-      const errorCode = /^[A-Z0-9_]+$/.test(String(error?.message || '')) ? String(error.message) : 'ANI_BRIDGE_REQUEST_FAILED';
-      const status = errorCode === 'ANI_SHOPIFY_CONFIG_REQUIRED' || errorCode === 'ANI_SHOPIFY_DOMAIN_INVALID' ? 400
+      const fallback = isAniRoute ? 'ANI_BRIDGE_REQUEST_FAILED' : 'DRAGON_BRIDGE_REQUEST_FAILED';
+      const errorCode = /^[A-Z0-9_]+$/.test(String(error?.message || '')) ? String(error.message) : fallback;
+      const status = errorCode === 'ANI_SHOPIFY_CONFIG_REQUIRED' || errorCode === 'ANI_SHOPIFY_DOMAIN_INVALID' || errorCode.startsWith('DRAGON_API_NOT_CONFIGURED') || errorCode === 'DRAGON_API_URL_INVALID' ? 400
         : errorCode === 'ANI_BRIDGE_NOT_CONFIGURED' ? 503 : 502;
       res.writeHead(status, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ success: false, errorCode }));
