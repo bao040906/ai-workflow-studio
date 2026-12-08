@@ -292,6 +292,43 @@
         )
       ).find(visible);
     }
+    static assetPickerRoot(search = this.assetSearch()) {
+      return search?.closest('.cdk-overlay-pane,[role="dialog"],mat-dialog-container') || document;
+    }
+    static assetFilterIsSelected(element) {
+      return element.getAttribute("aria-selected") === "true" || element.getAttribute("aria-pressed") === "true" || element.getAttribute("aria-checked") === "true" || element.getAttribute("aria-current") === "true" || ["active", "selected", "checked"].includes(element.getAttribute("data-state") || "") || /(^|[\s_-])(active|selected|checked)([\s_-]|$)/i.test(String(element.className || ""));
+    }
+    static async selectImageAssetFilter() {
+      const search = await this.wait(() => this.assetSearch(), "asset search before image upload");
+      const root = this.assetPickerRoot(search);
+      const controls = () => Array.from(root.querySelectorAll('button,[role="tab"],[role="button"],[role="menuitem"]')).filter(visible);
+      const findImageFilter = () => controls().find((element) => {
+        const labels = [
+          element.getAttribute("aria-label"),
+          element.getAttribute("title"),
+          element.querySelector(".toggle-text")?.textContent,
+          element.textContent
+        ].filter(Boolean).map((value) => String(value).trim().replace(/\s+/g, " ").toLowerCase());
+        return labels.some((label) => ["h\xECnh \u1EA3nh", "images", "image"].includes(label));
+      });
+      const imageFilter = await this.wait(findImageFilter, "Flow image library filter");
+      if (!this.assetFilterIsSelected(imageFilter)) imageFilter.click();
+      const hasSelectionReadback = () => controls().some(
+        (element) => ["aria-selected", "aria-pressed", "aria-checked", "aria-current", "data-state"].some(
+          (name) => element.hasAttribute(name)
+        ) || /(^|[\s_-])(active|selected|checked)([\s_-]|$)/i.test(String(element.className || ""))
+      );
+      await this.wait(
+        () => {
+          const current = findImageFilter();
+          if (!current) return void 0;
+          return !hasSelectionReadback() || this.assetFilterIsSelected(current) ? current : void 0;
+        },
+        "Flow image filter readback",
+        5e3
+      );
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
     /**
      * Resolves the Flow project library asset name for a /asb/ URL by matching
      * normalized image URLs across current project tiles (src & currentSrc).
@@ -337,6 +374,7 @@
         );
       }
       await this.openPicker(slot);
+      await this.selectImageAssetFilter();
       const search = await this.wait(() => this.assetSearch(), "asset search");
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
       const setSearch = (value) => {

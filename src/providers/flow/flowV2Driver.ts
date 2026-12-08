@@ -359,6 +359,60 @@ export class FlowV2Driver {
     ).find(visible);
   }
 
+  static assetPickerRoot(search = this.assetSearch()): ParentNode {
+    return search?.closest<HTMLElement>('.cdk-overlay-pane,[role="dialog"],mat-dialog-container') || document;
+  }
+
+  static assetFilterIsSelected(element: HTMLElement): boolean {
+    return (
+      element.getAttribute('aria-selected') === 'true' ||
+      element.getAttribute('aria-pressed') === 'true' ||
+      element.getAttribute('aria-checked') === 'true' ||
+      element.getAttribute('aria-current') === 'true' ||
+      ['active', 'selected', 'checked'].includes(element.getAttribute('data-state') || '') ||
+      /(^|[\s_-])(active|selected|checked)([\s_-]|$)/i.test(String(element.className || ''))
+    );
+  }
+
+  static async selectImageAssetFilter() {
+    const search = await this.wait(() => this.assetSearch(), 'asset search before image upload');
+    const root = this.assetPickerRoot(search);
+    const controls = () =>
+      Array.from(root.querySelectorAll<HTMLElement>('button,[role="tab"],[role="button"],[role="menuitem"]')).filter(visible);
+    const findImageFilter = () =>
+      controls().find((element) => {
+        const labels = [
+          element.getAttribute('aria-label'),
+          element.getAttribute('title'),
+          element.querySelector('.toggle-text')?.textContent,
+          element.textContent,
+        ]
+          .filter(Boolean)
+          .map((value) => String(value).trim().replace(/\s+/g, ' ').toLowerCase());
+        return labels.some((label) => ['hình ảnh', 'images', 'image'].includes(label));
+      });
+
+    const imageFilter = await this.wait(findImageFilter, 'Flow image library filter');
+    if (!this.assetFilterIsSelected(imageFilter)) imageFilter.click();
+
+    const hasSelectionReadback = () =>
+      controls().some((element) =>
+        ['aria-selected', 'aria-pressed', 'aria-checked', 'aria-current', 'data-state'].some((name) =>
+          element.hasAttribute(name)
+        ) || /(^|[\s_-])(active|selected|checked)([\s_-]|$)/i.test(String(element.className || ''))
+      );
+    await this.wait(
+      () => {
+        const current = findImageFilter();
+        if (!current) return undefined;
+        return !hasSelectionReadback() || this.assetFilterIsSelected(current) ? current : undefined;
+      },
+      'Flow image filter readback',
+      5000
+    );
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+
   /**
    * Resolves the Flow project library asset name for a /asb/ URL by matching
    * normalized image URLs across current project tiles (src & currentSrc).
@@ -423,6 +477,9 @@ export class FlowV2Driver {
     }
 
     await this.openPicker(slot);
+    // The Flow picker remembers its last media category (the screenshot showed
+    // Video selected). Force Images before clearing search or uploading bytes.
+    await this.selectImageAssetFilter();
     const search = await this.wait(() => this.assetSearch(), 'asset search');
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     const setSearch = (value: string) => {
