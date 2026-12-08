@@ -248,13 +248,35 @@ export class MuseAdapter extends BaseAdapter {
       }
       const submitPayload = {
         ...request,
+        resultIdentifier: `muse_${request.jobId}_${request.itemId}`,
         tabId,
         refMedia: wireRefs,
       };
-      let res = await chrome.tabs.sendMessage(tabId, {
-        action: 'SUBMIT_MUSE_PROMPT',
-        payload: submitPayload,
-      });
+      const recoverActiveMuseTask = async () => {
+        try {
+          const status = await chrome.tabs.sendMessage(tabId, { action: 'CHECK_MUSE_STATUS' });
+          const handle = status?.executionHandle;
+          return handle?.jobId === request.jobId && handle?.itemId === request.itemId
+            && handle?.resultIdentifier === submitPayload.resultIdentifier ? handle : undefined;
+        } catch {
+          return undefined;
+        }
+      };
+      let res: any;
+      try {
+        res = await chrome.tabs.sendMessage(tabId, {
+          action: 'SUBMIT_MUSE_PROMPT',
+          payload: submitPayload,
+        });
+      } catch (sendError: any) {
+        const recovered = await recoverActiveMuseTask();
+        if (recovered) return { success: true, state: 'running', executionHandle: recovered };
+        throw sendError;
+      }
+      if (res?.errorCode === 'MUSE_PROJECT_BUSY') {
+        const recovered = await recoverActiveMuseTask();
+        if (recovered) res = { success: true, state: 'running', executionHandle: recovered };
+      }
       // A reference readback failure is safe to retry only when the content script
       // confirms it happened before the send control was clicked. Never repeat an
       // ambiguous/accepted submission, which could create a duplicate Muse task.
@@ -271,6 +293,10 @@ export class MuseAdapter extends BaseAdapter {
       }
       if (res?.success && res?.executionHandle) {
         return { success: true, state: 'running', executionHandle: res.executionHandle, outputs: res.outputs };
+      }
+      if (res?.success) {
+        const recovered = await recoverActiveMuseTask();
+        if (recovered) return { success: true, state: 'running', executionHandle: recovered, outputs: res.outputs };
       }
       return {
         success: false,

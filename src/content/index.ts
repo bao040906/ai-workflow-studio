@@ -446,7 +446,7 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
       }
 
       if(currentProjectId === 'default_project') {sendResponse({success:false,state:'needs_user_action',error:'FLOW_PROJECT_REQUIRED'});return true;}
-      const resultIdentifier = 'snap_' + payload.jobId + '_' + payload.itemId + '_' + Date.now();
+      const resultIdentifier = String(payload.resultIdentifier || ('snap_' + payload.jobId + '_' + payload.itemId + '_' + Date.now()));
       const handle = {tabId:payload.tabId,projectId:currentProjectId,jobId:payload.jobId,itemId:payload.itemId,resultIdentifier};
       activeFlowTask = {...handle,startTime:Date.now()};
       (async()=>{
@@ -796,7 +796,7 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
       } else if (!editor) {
         sendResponse({ ready: false, authenticated: true, errorCode: 'COMPOSER_NOT_READY', details: 'Muse composer is not ready on this page.' });
       } else {
-        sendResponse({ ready: true, authenticated: true, details: 'Muse thread composer ready' });
+        sendResponse({ ready: true, authenticated: true, details: 'Muse thread composer ready', executionHandle: activeMuseTask || undefined });
       }
       return true;
     }
@@ -825,7 +825,7 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
         return true;
       }
       let museEditor: HTMLElement = editor;
-      const resultIdentifier = `muse_${payload.jobId}_${payload.itemId}_${Date.now()}`;
+      const resultIdentifier = String(payload.resultIdentifier || `muse_${payload.jobId}_${payload.itemId}_${Date.now()}`);
       const beforeMedia = new Set(Array.from(document.querySelectorAll('video, img')).map(el => (el as HTMLMediaElement).currentSrc || (el as HTMLImageElement).src).filter(Boolean));
       preSubmitSnapshots.set(resultIdentifier, beforeMedia);
       requests.set(resultIdentifier, { prompt: payload.prompt || '', mediaType: payload.mediaType || 'Video', createdAt: Date.now(), baselineTiles: new Set(), baselineMedia: beforeMedia });
@@ -1184,5 +1184,4 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
   chrome.runtime.onMessage.addListener(handleContentMessage);
   scope.__aiwsContentListener=handleContentMessage;
 }
-
 

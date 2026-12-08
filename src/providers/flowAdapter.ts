@@ -280,6 +280,10 @@ export class FlowAdapter extends BaseAdapter {
 
   async submit(request: ProviderJobRequest): Promise<ProviderJobResult> {
     let stage: FlowExecutionStage = 'validate';
+    // Keep the result key stable across a lost response/reconnected content
+    // script so the adapter can resume polling instead of reporting a phantom
+    // handle failure or submitting the same item a second time.
+    const resultIdentifier = `flow_${request.jobId}_${request.itemId}`;
 
     // 1. Parameter verification before submit
     if (request.quantity && request.quantity > 1) {
@@ -317,7 +321,7 @@ export class FlowAdapter extends BaseAdapter {
     if (typeof chrome === 'undefined' || !chrome.tabs?.query) {
       stage = 'bridge';
       try {
-        const response = await this.webBridge('FLOW_WEB_SUBMIT', request);
+        const response = await this.webBridge('FLOW_WEB_SUBMIT', { ...request, resultIdentifier });
         if (response?.success && response?.state === 'running' && !hasValidExecutionHandle(response.executionHandle)) {
           // The hosted Canvas must never start polling an empty/partial handle. Ask
           // the extension again for the exact active task on the same Flow project.
@@ -415,6 +419,7 @@ export class FlowAdapter extends BaseAdapter {
             stage = 'content-script';
             const submitPayload = {
               ...request,
+              resultIdentifier,
               refMedia: wireRefs,
               frames: wireFrames,
               tabId,
@@ -461,14 +466,19 @@ export class FlowAdapter extends BaseAdapter {
             }
 
             if (response?.errorCode === 'FLOW_PREPARED_NOT_SUBMITTED') return response;
+            if (response?.errorCode === 'FLOW_PROJECT_BUSY'
+              && response.executionHandle?.jobId === request.jobId
+              && response.executionHandle?.itemId === request.itemId) {
+              response = { success: true, state: 'running', executionHandle: response.executionHandle };
+            }
             if (response?.success) {
               stage = 'submit';
               let executionHandle = response.executionHandle || {
                 tabId,
-                projectId: response.projectId,
+                projectId: response.projectId || status.projectId,
                 jobId: request.jobId,
                 itemId: request.itemId,
-                resultIdentifier: response.resultIdentifier,
+                resultIdentifier: response.resultIdentifier || resultIdentifier,
               };
 
               const hasValidHandle = (candidate: any) => hasValidExecutionHandle(candidate, tabId);
@@ -750,4 +760,3 @@ export class FlowAdapter extends BaseAdapter {
     };
   }
 }
-
