@@ -48,16 +48,16 @@ export class FlowV2Driver {
   static async waitAtInterval<T>(
     read: () => T | undefined | null | false,
     description: string,
-    ms = 120000,
     intervalMs = 5000
   ): Promise<T> {
-    const deadline = Date.now() + ms;
-    while (Date.now() < deadline) {
+    let checks = 0;
+    while (true) {
       const value = read();
       if (value) return value;
-      await new Promise((resolve) => setTimeout(resolve, Math.min(intervalMs, Math.max(0, deadline - Date.now()))));
+      checks += 1;
+      if (checks % 12 === 0) console.info('[FlowV2Driver] Still waiting for uploaded image in Flow library:', description);
+      await new Promise((resolve) => setTimeout(resolve, intervalMs));
     }
-    throw Error('FLOW_TIMEOUT: ' + description);
   }
 
   static selected(e: Element) {
@@ -479,30 +479,24 @@ export class FlowV2Driver {
 
     let option: HTMLElement;
     if (uploaded) {
-      try {
-        // The upload callback only confirms that the file input received the
-        // bytes; Flow uploads and indexes the asset asynchronously afterwards.
-        // Keep the picker unfiltered and check every five seconds until Flow
-        // exposes a selectable tile, then search for its actual displayed name.
-        option = await this.waitAtInterval(() => {
-          const exact = findExactOption(expectedName);
-          if (exact) return exact;
-          if (!stableId) return undefined;
-          return Array.from(document.querySelectorAll<HTMLElement>('[role=option]')).find((e) => {
-            const title = e.querySelector('.asset-title')?.textContent?.trim() || '';
-            return (
-              title.startsWith(prefix) &&
-              /\.(png|jpe?g|webp)$/i.test(title) &&
-              !previousAssetNames.has(title) &&
-              isReadyImageOption(e)
-            );
-          });
-        }, 'new uploaded image ready in project library: ' + expectedName);
-      } catch (waitError: any) {
-        throw Error(
-          `FLOW_UPLOAD_ACCEPTED_ASSET_NOT_INDEXED: Flow received '${expectedName}', but no ready image appeared while the picker stayed unfiltered. Checked every 5 seconds for 2 minutes; no search or duplicate upload was sent. (${waitError?.message || waitError})`
-        );
-      }
+      // The upload callback only confirms that the file input received the
+      // bytes; Flow uploads and indexes the asset asynchronously afterwards.
+      // Keep the picker unfiltered and check every five seconds until Flow
+      // exposes a selectable tile, then search for its actual displayed name.
+      option = await this.waitAtInterval(() => {
+        const exact = findExactOption(expectedName);
+        if (exact) return exact;
+        if (!stableId) return undefined;
+        return Array.from(document.querySelectorAll<HTMLElement>('[role=option]')).find((e) => {
+          const title = e.querySelector('.asset-title')?.textContent?.trim() || '';
+          return (
+            title.startsWith(prefix) &&
+            /\.(png|jpe?g|webp)$/i.test(title) &&
+            !previousAssetNames.has(title) &&
+            isReadyImageOption(e)
+          );
+        });
+      }, 'new uploaded image ready in project library: ' + expectedName);
 
       const actualName = option.querySelector('.asset-title')?.textContent?.trim() || expectedName;
       setSearch(actualName);

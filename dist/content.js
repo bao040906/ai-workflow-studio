@@ -53,14 +53,15 @@
       throw Error("FLOW_TIMEOUT: " + description);
     }
     /** Flow can take a while to finish uploading and indexing a newly selected file. */
-    static async waitAtInterval(read, description, ms = 12e4, intervalMs = 5e3) {
-      const deadline = Date.now() + ms;
-      while (Date.now() < deadline) {
+    static async waitAtInterval(read, description, intervalMs = 5e3) {
+      let checks = 0;
+      while (true) {
         const value = read();
         if (value) return value;
-        await new Promise((resolve) => setTimeout(resolve, Math.min(intervalMs, Math.max(0, deadline - Date.now()))));
+        checks += 1;
+        if (checks % 12 === 0) console.info("[FlowV2Driver] Still waiting for uploaded image in Flow library:", description);
+        await new Promise((resolve) => setTimeout(resolve, intervalMs));
       }
-      throw Error("FLOW_TIMEOUT: " + description);
     }
     static selected(e) {
       return e.getAttribute("aria-checked") === "true" || e.getAttribute("aria-selected") === "true" || e.getAttribute("aria-pressed") === "true" || e.getAttribute("data-state") === "checked";
@@ -372,21 +373,15 @@
       });
       let option;
       if (uploaded) {
-        try {
-          option = await this.waitAtInterval(() => {
-            const exact = findExactOption(expectedName);
-            if (exact) return exact;
-            if (!stableId) return void 0;
-            return Array.from(document.querySelectorAll("[role=option]")).find((e) => {
-              const title = e.querySelector(".asset-title")?.textContent?.trim() || "";
-              return title.startsWith(prefix) && /\.(png|jpe?g|webp)$/i.test(title) && !previousAssetNames.has(title) && isReadyImageOption(e);
-            });
-          }, "new uploaded image ready in project library: " + expectedName);
-        } catch (waitError) {
-          throw Error(
-            `FLOW_UPLOAD_ACCEPTED_ASSET_NOT_INDEXED: Flow received '${expectedName}', but no ready image appeared while the picker stayed unfiltered. Checked every 5 seconds for 2 minutes; no search or duplicate upload was sent. (${waitError?.message || waitError})`
-          );
-        }
+        option = await this.waitAtInterval(() => {
+          const exact = findExactOption(expectedName);
+          if (exact) return exact;
+          if (!stableId) return void 0;
+          return Array.from(document.querySelectorAll("[role=option]")).find((e) => {
+            const title = e.querySelector(".asset-title")?.textContent?.trim() || "";
+            return title.startsWith(prefix) && /\.(png|jpe?g|webp)$/i.test(title) && !previousAssetNames.has(title) && isReadyImageOption(e);
+          });
+        }, "new uploaded image ready in project library: " + expectedName);
         const actualName = option.querySelector(".asset-title")?.textContent?.trim() || expectedName;
         setSearch(actualName);
         option = await this.wait(
