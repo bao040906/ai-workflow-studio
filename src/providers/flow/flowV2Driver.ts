@@ -44,6 +44,22 @@ export class FlowV2Driver {
     throw Error('FLOW_TIMEOUT: ' + description);
   }
 
+  /** Flow can take a while to finish uploading and indexing a newly selected file. */
+  static async waitAtInterval<T>(
+    read: () => T | undefined | null | false,
+    description: string,
+    ms = 120000,
+    intervalMs = 5000
+  ): Promise<T> {
+    const deadline = Date.now() + ms;
+    while (Date.now() < deadline) {
+      const value = read();
+      if (value) return value;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(intervalMs, Math.max(0, deadline - Date.now()))));
+    }
+    throw Error('FLOW_TIMEOUT: ' + description);
+  }
+
   static selected(e: Element) {
     return e.getAttribute('aria-checked') === 'true' || e.getAttribute('aria-selected') === 'true' ||
       e.getAttribute('aria-pressed') === 'true' || e.getAttribute('data-state') === 'checked';
@@ -439,60 +455,69 @@ export class FlowV2Driver {
       );
     }
 
-    setSearch(expectedName);
-
-    const findExactOption = (name: string) =>
-      Array.from(document.querySelectorAll<HTMLElement>('[role=option]')).find((e) => {
+    const isReadyImageOption = (e: HTMLElement) => {
         const label = (e.textContent || '').trim().replace(/\s+/g, ' ');
-        const title = e.querySelector('.asset-title')?.textContent?.trim();
         const kind = e.querySelector('.type-subtitle')?.textContent?.trim();
-        const correct =
-          title !== undefined
-            ? title === name && (!kind || ['Hình ảnh', 'Image'].includes(kind))
-            : label === name || label === name + ' Hình ảnh' || label === name + ' Image';
         return (
-          correct &&
+          (!kind || ['Hình ảnh', 'Image'].includes(kind)) &&
           !/Đang tải lên|Uploading/i.test(label) &&
           !e.querySelector('[role=progressbar],mat-progress-spinner') &&
           e.getAttribute('aria-disabled') !== 'true' &&
           e.getAttribute('aria-busy') !== 'true'
         );
+    };
+    const findExactOption = (name: string) =>
+      Array.from(document.querySelectorAll<HTMLElement>('[role=option]')).find((e) => {
+        const label = (e.textContent || '').trim().replace(/\s+/g, ' ');
+        const title = e.querySelector('.asset-title')?.textContent?.trim();
+        const correct =
+          title !== undefined
+            ? title === name
+            : label === name || label === name + ' Hình ảnh' || label === name + ' Image';
+        return correct && isReadyImageOption(e);
       });
 
     let option: HTMLElement;
-    try {
-      option = await this.wait(
-        () => findExactOption(expectedName),
-        'uploaded image ' + expectedName,
-        uploaded ? 30000 : 20000
-      );
-    } catch (error) {
-      if (!uploaded || !stableId) throw error;
-      setSearch(prefix);
+    if (uploaded) {
       try {
-        option = await this.wait(
-          () => Array.from(document.querySelectorAll<HTMLElement>('[role=option]')).find((e) => {
+        // The upload callback only confirms that the file input received the
+        // bytes; Flow uploads and indexes the asset asynchronously afterwards.
+        // Keep the picker unfiltered and check every five seconds until Flow
+        // exposes a selectable tile, then search for its actual displayed name.
+        option = await this.waitAtInterval(() => {
+          const exact = findExactOption(expectedName);
+          if (exact) return exact;
+          if (!stableId) return undefined;
+          return Array.from(document.querySelectorAll<HTMLElement>('[role=option]')).find((e) => {
             const title = e.querySelector('.asset-title')?.textContent?.trim() || '';
-            const label = (e.textContent || '').trim().replace(/\s+/g, ' ');
-            const kind = e.querySelector('.type-subtitle')?.textContent?.trim();
             return (
               title.startsWith(prefix) &&
               /\.(png|jpe?g|webp)$/i.test(title) &&
               !previousAssetNames.has(title) &&
-              (!kind || ['Hình ảnh', 'Image'].includes(kind)) &&
-              !/Đang tải lên|Uploading/i.test(label) &&
-              !e.querySelector('[role=progressbar],mat-progress-spinner') &&
-              e.getAttribute('aria-disabled') !== 'true' &&
-              e.getAttribute('aria-busy') !== 'true'
+              isReadyImageOption(e)
             );
-          }),
-          'newly uploaded image for ' + stableId,
-          20000
+          });
+        }, 'new uploaded image ready in project library: ' + expectedName);
+      } catch (waitError: any) {
+        throw Error(
+          `FLOW_UPLOAD_ACCEPTED_ASSET_NOT_INDEXED: Flow received '${expectedName}', but no ready image appeared while the picker stayed unfiltered. Checked every 5 seconds for 2 minutes; no search or duplicate upload was sent. (${waitError?.message || waitError})`
         );
-      } catch (indexError: any) {
-        const waitError = String(indexError?.message || (error as any)?.message || error);
-        throw Error(`FLOW_UPLOAD_ACCEPTED_ASSET_NOT_INDEXED: Flow accepted '${expectedName}', but it did not become selectable in the project library. Wait for the upload to finish and retry this node; the image was not uploaded again. (${waitError})`);
       }
+
+      const actualName = option.querySelector('.asset-title')?.textContent?.trim() || expectedName;
+      setSearch(actualName);
+      option = await this.wait(
+        () => findExactOption(actualName),
+        'uploaded image search result ' + actualName,
+        20000
+      );
+    } else {
+      setSearch(expectedName);
+      option = await this.wait(
+        () => findExactOption(expectedName),
+        'existing image ' + expectedName,
+        20000
+      );
     }
 
     option.click();
@@ -555,4 +580,3 @@ export class FlowV2Driver {
     return attached;
   }
 }
-

@@ -52,6 +52,16 @@
       }
       throw Error("FLOW_TIMEOUT: " + description);
     }
+    /** Flow can take a while to finish uploading and indexing a newly selected file. */
+    static async waitAtInterval(read, description, ms = 12e4, intervalMs = 5e3) {
+      const deadline = Date.now() + ms;
+      while (Date.now() < deadline) {
+        const value = read();
+        if (value) return value;
+        await new Promise((resolve) => setTimeout(resolve, Math.min(intervalMs, Math.max(0, deadline - Date.now()))));
+      }
+      throw Error("FLOW_TIMEOUT: " + description);
+    }
     static selected(e) {
       return e.getAttribute("aria-checked") === "true" || e.getAttribute("aria-selected") === "true" || e.getAttribute("aria-pressed") === "true" || e.getAttribute("data-state") === "checked";
     }
@@ -349,39 +359,48 @@
           "FLOW_LIBRARY_ASSET_NOT_FOUND: generated Flow image is no longer in the open project library. Re-run the preceding image node first."
         );
       }
-      setSearch(expectedName);
+      const isReadyImageOption = (e) => {
+        const label = (e.textContent || "").trim().replace(/\s+/g, " ");
+        const kind = e.querySelector(".type-subtitle")?.textContent?.trim();
+        return (!kind || ["H\xECnh \u1EA3nh", "Image"].includes(kind)) && !/Đang tải lên|Uploading/i.test(label) && !e.querySelector("[role=progressbar],mat-progress-spinner") && e.getAttribute("aria-disabled") !== "true" && e.getAttribute("aria-busy") !== "true";
+      };
       const findExactOption = (name) => Array.from(document.querySelectorAll("[role=option]")).find((e) => {
         const label = (e.textContent || "").trim().replace(/\s+/g, " ");
         const title = e.querySelector(".asset-title")?.textContent?.trim();
-        const kind = e.querySelector(".type-subtitle")?.textContent?.trim();
-        const correct = title !== void 0 ? title === name && (!kind || ["H\xECnh \u1EA3nh", "Image"].includes(kind)) : label === name || label === name + " H\xECnh \u1EA3nh" || label === name + " Image";
-        return correct && !/Đang tải lên|Uploading/i.test(label) && !e.querySelector("[role=progressbar],mat-progress-spinner") && e.getAttribute("aria-disabled") !== "true" && e.getAttribute("aria-busy") !== "true";
+        const correct = title !== void 0 ? title === name : label === name || label === name + " H\xECnh \u1EA3nh" || label === name + " Image";
+        return correct && isReadyImageOption(e);
       });
       let option;
-      try {
+      if (uploaded) {
+        try {
+          option = await this.waitAtInterval(() => {
+            const exact = findExactOption(expectedName);
+            if (exact) return exact;
+            if (!stableId) return void 0;
+            return Array.from(document.querySelectorAll("[role=option]")).find((e) => {
+              const title = e.querySelector(".asset-title")?.textContent?.trim() || "";
+              return title.startsWith(prefix) && /\.(png|jpe?g|webp)$/i.test(title) && !previousAssetNames.has(title) && isReadyImageOption(e);
+            });
+          }, "new uploaded image ready in project library: " + expectedName);
+        } catch (waitError) {
+          throw Error(
+            `FLOW_UPLOAD_ACCEPTED_ASSET_NOT_INDEXED: Flow received '${expectedName}', but no ready image appeared while the picker stayed unfiltered. Checked every 5 seconds for 2 minutes; no search or duplicate upload was sent. (${waitError?.message || waitError})`
+          );
+        }
+        const actualName = option.querySelector(".asset-title")?.textContent?.trim() || expectedName;
+        setSearch(actualName);
+        option = await this.wait(
+          () => findExactOption(actualName),
+          "uploaded image search result " + actualName,
+          2e4
+        );
+      } else {
+        setSearch(expectedName);
         option = await this.wait(
           () => findExactOption(expectedName),
-          "uploaded image " + expectedName,
-          uploaded ? 3e4 : 2e4
+          "existing image " + expectedName,
+          2e4
         );
-      } catch (error) {
-        if (!uploaded || !stableId) throw error;
-        setSearch(prefix);
-        try {
-          option = await this.wait(
-            () => Array.from(document.querySelectorAll("[role=option]")).find((e) => {
-              const title = e.querySelector(".asset-title")?.textContent?.trim() || "";
-              const label = (e.textContent || "").trim().replace(/\s+/g, " ");
-              const kind = e.querySelector(".type-subtitle")?.textContent?.trim();
-              return title.startsWith(prefix) && /\.(png|jpe?g|webp)$/i.test(title) && !previousAssetNames.has(title) && (!kind || ["H\xECnh \u1EA3nh", "Image"].includes(kind)) && !/Đang tải lên|Uploading/i.test(label) && !e.querySelector("[role=progressbar],mat-progress-spinner") && e.getAttribute("aria-disabled") !== "true" && e.getAttribute("aria-busy") !== "true";
-            }),
-            "newly uploaded image for " + stableId,
-            2e4
-          );
-        } catch (indexError) {
-          const waitError = String(indexError?.message || error?.message || error);
-          throw Error(`FLOW_UPLOAD_ACCEPTED_ASSET_NOT_INDEXED: Flow accepted '${expectedName}', but it did not become selectable in the project library. Wait for the upload to finish and retry this node; the image was not uploaded again. (${waitError})`);
-        }
       }
       option.click();
       const attachedChip = () => {
