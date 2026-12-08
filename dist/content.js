@@ -99,27 +99,33 @@
       }
       if (request.ratio) await this.ratio(request.ratio);
       await this.radio(["x1"]);
-      if (request.model && !["current", "current-image", "current-video"].includes(request.model)) {
+      if (request.model && !["current", "current-image", "current-video"].includes(String(request.model).toLowerCase())) {
+        const canonicalModel = String(request.model).toLowerCase().replace(/[^a-z0-9.]+/g, "");
         const models = {
-          "nano-banana-2.1": "Nano Banana 2.1",
-          "nano-banana-pro": "Nano Banana Pro",
-          "nano-banana-2-lite": "Nano Banana 2 Lite"
+          "nanobanana2.1": "Nano Banana 2.1",
+          "nanobananapro": "Nano Banana Pro",
+          "nanobanana2lite": "Nano Banana 2 Lite"
         };
-        const name = models[request.model];
-        if (!name || request.mediaType === "Video") throw Error("CAPABILITY_UNAVAILABLE: unsupported Flow model");
-        const modelButton = this.button(["Ch\u1ECDn nh\xF3m m\xF4 h\xECnh", "Select model family"]);
-        modelButton.click();
-        const item = await this.wait(
-          () => this.buttons().find(
-            (b) => b.getAttribute("role") === "menuitem" && text(b).replace("\u{1F34C}", "").trim() === name
-          ),
-          "model " + name
-        );
-        item.click();
-        await this.wait(
-          () => text(this.button(["Ch\u1ECDn nh\xF3m m\xF4 h\xECnh", "Select model family"])).includes(name) || this.composer().textContent?.includes(name),
-          "model readback " + name
-        );
+        const name = models[canonicalModel];
+        if (!name || request.mediaType === "Video") {
+          const warning = `FLOW_MODEL_UNAVAILABLE: requested '${request.model}'; kept the model currently selected in Flow.`;
+          this.lastConfigurationWarnings.push(warning);
+          console.warn("[AI Workflow Studio] Flow model fallback", JSON.stringify({ requested: request.model, mediaType: request.mediaType }));
+        } else {
+          const modelButton = this.button(["Ch\u1ECDn nh\xF3m m\xF4 h\xECnh", "Select model family"]);
+          modelButton.click();
+          const item = await this.wait(
+            () => this.buttons().find(
+              (b) => b.getAttribute("role") === "menuitem" && text(b).replace("\u{1F34C}", "").trim() === name
+            ),
+            "model " + name
+          );
+          item.click();
+          await this.wait(
+            () => text(this.button(["Ch\u1ECDn nh\xF3m m\xF4 h\xECnh", "Select model family"])).includes(name) || this.composer().textContent?.includes(name),
+            "model readback " + name
+          );
+        }
       }
       if (request.options?.thinkingLevel && request.options.thinkingLevel !== "current") {
         const levels = {
@@ -147,7 +153,9 @@
         if (!Array.from(document.querySelectorAll("*")).some(
           (e) => e.children.length === 0 && new RegExp(`^(\u0110\u1ED9 d\xE0i|Length) ${wanted} (gi\xE2y|seconds)$`, "i").test(e.textContent?.trim() || "")
         )) {
-          throw Error("CAPABILITY_UNAVAILABLE: select duration in Flow or use Current");
+          const warning = `FLOW_DURATION_UNAVAILABLE: requested ${request.duration}; kept Flow's current duration because the control is not available.`;
+          this.lastConfigurationWarnings.push(warning);
+          console.warn("[AI Workflow Studio] Flow duration fallback", JSON.stringify({ requested: request.duration }));
         }
       }
       const closeTrigger = this.button(["\u0110i\u1EC1u ki\u1EC7n k\xEDch ho\u1EA1t c\xE0i \u0111\u1EB7t", "Settings trigger"], this.composer());
@@ -248,6 +256,7 @@
         try {
           attached.push(await this.attach(target.image, target.slot, upload));
         } catch (firstError) {
+          if (/FLOW_UPLOAD_ACCEPTED_ASSET_NOT_INDEXED/.test(String(firstError?.message || firstError))) throw firstError;
           if (this.attachmentReady(target.slot, target.index)) continue;
           if (attachmentPresent(target.slot, target.index)) {
             throw Error(`FLOW_INPUT_PRESENT_BUT_INVALID: ${target.slot} was selected but did not finish loading (${firstError?.message || firstError}).`);
@@ -320,18 +329,19 @@
       const search = await this.wait(() => this.assetSearch(), "asset search");
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
       const setSearch = (value) => {
-        setter.call(search, value);
-        search.dispatchEvent(new Event("input", { bubbles: true }));
+        const currentSearch = this.assetSearch() || search;
+        setter.call(currentSearch, value);
+        currentSearch.dispatchEvent(new Event("input", { bubbles: true }));
       };
-      const stableId = String(image.id || "").replace(/[^a-z0-9_-]/gi, "_");
-      const prefix = "ai-studio-" + stableId + "-";
-      if ((image.base64 || reuploadAsb) && stableId) {
-        setSearch(prefix);
-        await new Promise((resolve) => setTimeout(resolve, 350));
-      }
       const previousAssetNames = new Set(
         Array.from(document.querySelectorAll("[role=option] .asset-title")).map((e) => e.textContent?.trim()).filter(Boolean)
       );
+      const stableId = String(image.id || "").replace(/[^a-z0-9_-]/gi, "_");
+      const prefix = "ai-studio-" + stableId + "-";
+      if (search.value) {
+        setSearch("");
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
       const uploaded = image.base64 || reuploadAsb ? await upload(image) : null;
       const expectedName = uploaded?.name || preResolvedName;
       if (!expectedName) {
@@ -352,21 +362,26 @@
         option = await this.wait(
           () => findExactOption(expectedName),
           "uploaded image " + expectedName,
-          uploaded ? 4e3 : 12e3
+          uploaded ? 3e4 : 2e4
         );
       } catch (error) {
         if (!uploaded || !stableId) throw error;
         setSearch(prefix);
-        option = await this.wait(
-          () => Array.from(document.querySelectorAll("[role=option]")).find((e) => {
-            const title = e.querySelector(".asset-title")?.textContent?.trim() || "";
-            const label = (e.textContent || "").trim().replace(/\s+/g, " ");
-            const kind = e.querySelector(".type-subtitle")?.textContent?.trim();
-            return title.startsWith(prefix) && /\.(png|jpe?g|webp)$/i.test(title) && !previousAssetNames.has(title) && (!kind || ["H\xECnh \u1EA3nh", "Image"].includes(kind)) && !/Đang tải lên|Uploading/i.test(label) && !e.querySelector("[role=progressbar],mat-progress-spinner") && e.getAttribute("aria-disabled") !== "true" && e.getAttribute("aria-busy") !== "true";
-          }),
-          "newly uploaded image for " + stableId,
-          15e3
-        );
+        try {
+          option = await this.wait(
+            () => Array.from(document.querySelectorAll("[role=option]")).find((e) => {
+              const title = e.querySelector(".asset-title")?.textContent?.trim() || "";
+              const label = (e.textContent || "").trim().replace(/\s+/g, " ");
+              const kind = e.querySelector(".type-subtitle")?.textContent?.trim();
+              return title.startsWith(prefix) && /\.(png|jpe?g|webp)$/i.test(title) && !previousAssetNames.has(title) && (!kind || ["H\xECnh \u1EA3nh", "Image"].includes(kind)) && !/Đang tải lên|Uploading/i.test(label) && !e.querySelector("[role=progressbar],mat-progress-spinner") && e.getAttribute("aria-disabled") !== "true" && e.getAttribute("aria-busy") !== "true";
+            }),
+            "newly uploaded image for " + stableId,
+            2e4
+          );
+        } catch (indexError) {
+          const waitError = String(indexError?.message || error?.message || error);
+          throw Error(`FLOW_UPLOAD_ACCEPTED_ASSET_NOT_INDEXED: Flow accepted '${expectedName}', but it did not become selectable in the project library. Wait for the upload to finish and retry this node; the image was not uploaded again. (${waitError})`);
+        }
       }
       option.click();
       const attachedChip = () => {
@@ -566,7 +581,7 @@
           return false;
         }, "submission acknowledgement (no automatic retry)", 2e4);
       } catch (error) {
-        if (!activate || !/^FLOW_TIMEOUT: submission acknowledgement/.test(error?.message || "")) throw error;
+        if (!/^FLOW_TIMEOUT: submission acknowledgement/.test(error?.message || "")) throw error;
         tracker.submissionAck = "unconfirmed";
         console.warn("[AI Workflow Studio] Generate click dispatched; waiting for Flow result polling", JSON.stringify({ error: error.message }));
       }
@@ -1126,7 +1141,7 @@
         const onMuse = /(^|\.)muse\.ai$/i.test(location.hostname);
         const isThreadPage = onMuse && /^\/thread(?:\/|$)/i.test(location.pathname);
         const login = Array.from(document.querySelectorAll("input")).some((e) => /email|phone|mobile/i.test([e.name, e.type, e.getAttribute("aria-label")].join(" "))) || /Đăng nhập hoặc tạo tài khoản|Log in or sign up/i.test(document.body.innerText);
-        const editor = document.querySelector('textarea[aria-label*="Nh\u1EAFn tin" i], textarea[placeholder*="Nh\u1EAFn tin" i], textarea[aria-label*="Message" i], textarea[placeholder*="Message" i], [contenteditable="true"][role="textbox"], textarea');
+        let editor = document.querySelector('textarea[aria-label*="Nh\u1EAFn tin" i], textarea[placeholder*="Nh\u1EAFn tin" i], textarea[aria-label*="Message" i], textarea[placeholder*="Message" i], [contenteditable="true"][role="textbox"], textarea');
         if (!onMuse) {
           sendResponse({ ready: false, authenticated: false, errorCode: "WRONG_PAGE", details: "Open https://muse.ai to use Muse." });
         } else if (login) {
@@ -1159,11 +1174,12 @@
           });
           return true;
         }
-        const editor = document.querySelector('textarea[aria-label*="Nh\u1EAFn tin" i], textarea[placeholder*="Nh\u1EAFn tin" i], textarea[aria-label*="Message" i], textarea[placeholder*="Message" i], [contenteditable="true"][role="textbox"], textarea');
+        let editor = document.querySelector('textarea[aria-label*="Nh\u1EAFn tin" i], textarea[placeholder*="Nh\u1EAFn tin" i], textarea[aria-label*="Message" i], textarea[placeholder*="Message" i], [contenteditable="true"][role="textbox"], textarea');
         if (!editor) {
           sendResponse({ success: false, state: "needs_user_action", errorCode: "MUSE_COMPOSER_NOT_FOUND", error: "Muse prompt composer not found." });
           return true;
         }
+        let museEditor = editor;
         const resultIdentifier = `muse_${payload.jobId}_${payload.itemId}_${Date.now()}`;
         const beforeMedia = new Set(Array.from(document.querySelectorAll("video, img")).map((el) => el.currentSrc || el.src).filter(Boolean));
         preSubmitSnapshots.set(resultIdentifier, beforeMedia);
@@ -1176,26 +1192,58 @@
           try {
             const prompt = String(payload.prompt || "");
             const refs = Array.isArray(payload.refMedia) ? payload.refMedia : [];
-            const readEditor = () => editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement ? editor.value : editor.textContent || "";
+            const queryEditor = () => document.querySelector('textarea[aria-label*="Nh\u1EAFn tin" i], textarea[placeholder*="Nh\u1EAFn tin" i], textarea[aria-label*="Message" i], textarea[placeholder*="Message" i], [contenteditable="true"][role="textbox"], textarea');
+            const readEditor = () => {
+              museEditor = queryEditor() || museEditor;
+              return museEditor instanceof HTMLTextAreaElement || museEditor instanceof HTMLInputElement ? museEditor.value : museEditor.textContent || "";
+            };
             const writePrompt = () => {
-              editor.focus();
-              if (editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement) {
+              museEditor = queryEditor() || museEditor;
+              if (!museEditor.isConnected) throw Error("MUSE_COMPOSER_NOT_READY");
+              museEditor.focus();
+              if (museEditor instanceof HTMLTextAreaElement || museEditor instanceof HTMLInputElement) {
                 const setter = Object.getOwnPropertyDescriptor(
-                  editor instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype,
+                  museEditor instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype,
                   "value"
                 )?.set;
                 if (!setter) throw Error("MUSE_COMPOSER_SETTER_MISSING");
-                setter.call(editor, prompt);
+                setter.call(museEditor, prompt);
               } else {
-                editor.textContent = prompt;
+                museEditor.textContent = prompt;
               }
-              editor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: prompt }));
-              editor.dispatchEvent(new Event("change", { bubbles: true }));
+              museEditor.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: prompt }));
+              museEditor.dispatchEvent(new Event("change", { bubbles: true }));
             };
             const mediaNames = refs.map((ref, i) => String(ref?.name || `ref-${i + 1}.png`));
+            const composerRoot = () => {
+              museEditor = queryEditor() || museEditor;
+              const explicit = museEditor.closest('form, [data-testid*="composer" i], [data-testid*="prompt-input" i]');
+              if (explicit) return explicit;
+              let root = museEditor.parentElement || museEditor;
+              for (let scope = root, depth = 0; scope && depth < 8; scope = scope.parentElement, depth++) {
+                const hasSendControl = !!scope.querySelector('button, [role="button"], input[type="submit"]');
+                const hasFileControl = !!scope.querySelector('input[type="file"]');
+                const hasPreview = !!scope.querySelector('img[src^="blob:"], img[src^="data:image/"]');
+                if (hasSendControl && (hasFileControl || hasPreview)) {
+                  root = scope;
+                  break;
+                }
+              }
+              return root;
+            };
+            const initialPreviewSources = new Set(
+              Array.from(composerRoot().querySelectorAll('img[src^="blob:"], img[src^="data:image/"]')).map((image) => image.currentSrc || image.src).filter(Boolean)
+            );
+            const getMuseFileInput = () => {
+              const root = composerRoot();
+              const scoped = root.querySelector('input[type="file"]');
+              if (scoped) return scoped;
+              const candidates = Array.from(document.querySelectorAll('input[type="file"]'));
+              return candidates.find((input) => /image/i.test(input.accept)) || candidates.find((input) => input.files?.length) || candidates[0] || null;
+            };
             const inputFilesMatch = () => {
               if (!refs.length) return true;
-              const input = document.querySelector('input[type="file"]');
+              const input = getMuseFileInput();
               const files = Array.from(input?.files || []);
               return files.length === refs.length && refs.every((ref, i) => {
                 const expectedName = mediaNames[i];
@@ -1207,17 +1255,13 @@
             };
             const visibleReferencePreviewsMatch = () => {
               if (!refs.length) return true;
-              let scope = editor.closest("form") || editor.parentElement;
-              for (let depth = 0; scope && depth < 12; depth++, scope = scope.parentElement) {
-                const text2 = scope.innerText || "";
-                const named = mediaNames.filter((name) => text2.includes(name)).length;
-                const previews = Array.from(scope.querySelectorAll('img[src^="blob:"], img[src^="data:image/"]'));
-                const previewNames = previews.flatMap((image) => [image.alt, image.title, image.getAttribute("aria-label") || ""]);
-                const allNamedPreviews = mediaNames.every((name) => previewNames.includes(name));
-                if (allNamedPreviews) return true;
-                if (named >= refs.length || previews.length >= refs.length) return true;
-              }
-              return false;
+              const root = composerRoot();
+              const text2 = root.innerText || "";
+              const previews = Array.from(root.querySelectorAll('img[src^="blob:"], img[src^="data:image/"]'));
+              const previewNames = previews.flatMap((image) => [image.alt, image.title, image.getAttribute("aria-label") || ""]);
+              if (mediaNames.every((name) => previewNames.includes(name))) return true;
+              const added = previews.filter((image) => !initialPreviewSources.has(image.currentSrc || image.src));
+              return mediaNames.every((name) => text2.includes(name)) || added.length >= refs.length;
             };
             const attachedRefs = () => inputFilesMatch() || visibleReferencePreviewsMatch();
             const waitForAttachedRefs = async (timeoutMs = 3e4) => {
@@ -1232,7 +1276,7 @@
             };
             const ensureReferenceMedia = async (force = false) => {
               if (!refs.length || !force && attachedRefs()) return;
-              const fileInput = document.querySelector('input[type="file"]');
+              const fileInput = getMuseFileInput();
               if (!fileInput) throw Error("MUSE_FILE_INPUT_NOT_FOUND");
               const dt = new DataTransfer();
               for (let i = 0; i < refs.length; i++) {
@@ -1251,7 +1295,7 @@
               fileInput.dispatchEvent(new Event("change", { bubbles: true }));
               if (!await waitForAttachedRefs()) throw Error("MUSE_REFERENCE_ATTACH_READBACK_MISMATCH");
             };
-            await ensureReferenceMedia(payload?.retryAfterReadback !== true);
+            await ensureReferenceMedia(false);
             writePrompt();
             await new Promise((r) => setTimeout(r, 150));
             if (readEditor() !== prompt) throw Error("MUSE_PROMPT_READBACK_MISMATCH");
@@ -1274,36 +1318,46 @@
             const accepted = () => {
               const thread = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
               if (thread && thread !== "new" && thread !== originalThread) return true;
-              return promptOccurrences() > baselinePromptCount;
+              if (promptOccurrences() > baselinePromptCount) return true;
+              if (prompt.trim() && !readEditor().trim()) return true;
+              return Array.from(composerRoot().querySelectorAll('button, [role="button"], input[type="submit"]')).some((control) => {
+                const label = [control.getAttribute("aria-label"), control.getAttribute("title"), control.getAttribute("data-testid"), control.innerText].filter(Boolean).join(" ");
+                return /stop|cancel|hủy|đang tạo|generating/i.test(label);
+              });
             };
             const waitForAcceptance = async () => {
-              const deadline = Date.now() + 15e3;
+              const deadline = Date.now() + 25e3;
+              let referencesMissingSince = 0;
               while (Date.now() < deadline) {
-                if (accepted()) return true;
+                if (accepted()) return "accepted";
+                const livePrompt = readEditor();
+                if (livePrompt !== prompt) return livePrompt.trim() ? "ambiguous" : "accepted";
+                if (refs.length && !attachedRefs()) {
+                  if (!referencesMissingSince) referencesMissingSince = Date.now();
+                  if (Date.now() - referencesMissingSince >= 5e3) return "ambiguous";
+                } else referencesMissingSince = 0;
                 await new Promise((r) => setTimeout(r, 200));
               }
-              return accepted();
+              return accepted() ? "accepted" : "unchanged";
             };
             const sendCurrentDraft = async () => {
-              const sendBtn = await waitForMuseSendControl(editor);
+              const sendBtn = await waitForMuseSendControl(museEditor);
               if (!sendBtn.isConnected || isMuseSendControlDisabled(sendBtn)) throw Error("MUSE_SEND_BUTTON_NOT_READY");
               sendAttempted = true;
               sendBtn.click();
               return waitForAcceptance();
             };
-            let wasAccepted = await sendCurrentDraft();
-            if (!wasAccepted) {
-              await new Promise((r) => setTimeout(r, 500));
-              wasAccepted = accepted();
+            let sendState = await sendCurrentDraft();
+            if (sendState === "ambiguous") {
+              throw Error("MUSE_SUBMISSION_UNCERTAIN: Muse changed or consumed composer inputs without exposing a reliable task signal; refusing to resend and risk a duplicate.");
             }
-            if (!wasAccepted) {
-              if (!attachedRefs()) await ensureReferenceMedia();
-              if (readEditor() !== prompt) writePrompt();
-              await new Promise((r) => setTimeout(r, 150));
-              if (readEditor() !== prompt) throw Error("MUSE_PROMPT_READBACK_MISMATCH");
-              if (!attachedRefs()) throw Error("MUSE_REFERENCE_ATTACH_READBACK_MISMATCH");
-              wasAccepted = await sendCurrentDraft();
-              if (!wasAccepted) throw Error("MUSE_SUBMIT_RETRY_NOT_ACCEPTED: prompt and reference media were verified and one retry was sent, but Muse showed no acceptance signal.");
+            if (sendState === "unchanged") {
+              if (readEditor() !== prompt) throw Error("MUSE_SUBMISSION_UNCERTAIN: prompt changed after the first send; refusing a duplicate submission.");
+              if (!attachedRefs()) throw Error("MUSE_SUBMISSION_UNCERTAIN: reference media changed after the first send; refusing a duplicate submission.");
+              const retryControl = await waitForMuseSendControl(museEditor);
+              if (!retryControl.isConnected || isMuseSendControlDisabled(retryControl)) throw Error("MUSE_SUBMISSION_UNCERTAIN: send control is no longer ready after first submit.");
+              sendState = await sendCurrentDraft();
+              if (sendState !== "accepted") throw Error("MUSE_SUBMIT_RETRY_NOT_ACCEPTED: one guarded retry was sent but Muse showed no acceptance signal; inspect the thread before another run.");
             }
             const threadId = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
             submitted = true;
@@ -1448,3 +1502,4 @@
     scope.__aiwsContentListener = handleContentMessage;
   }
 })();
+

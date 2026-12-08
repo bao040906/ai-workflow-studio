@@ -57,7 +57,7 @@ function hasValidExecutionHandle(handle: any, tabId?: number): boolean {
 
 function classifyResponseStage(errorCode?: string, message?: string): FlowExecutionStage {
   const combined = `${errorCode || ''} ${message || ''}`;
-  if (/FLOW_LIBRARY_ASSET_NOT_FOUND|FLOW_UPLOAD_|FLOW_FILE_|FLOW_FRAME_|FLOW_WRONG_REFERENCE_TYPE|FLOW_DRAFT_NOT_EMPTY|FLOW_CONTROL_NOT_FOUND|uploaded image|asset picker|asset search|reference loaded/i.test(combined)) {
+  if (/FLOW_LIBRARY_ASSET_NOT_FOUND|FLOW_UPLOAD_|FLOW_FILE_|FLOW_INPUT_|FLOW_FRAME_|FLOW_WRONG_REFERENCE_TYPE|FLOW_DRAFT_NOT_EMPTY|FLOW_CONTROL_NOT_FOUND|uploaded image|asset picker|asset search|reference loaded/i.test(combined)) {
     return 'Flow picker';
   }
   if (/FLOW_REFERENCE_|FLOW_INVALID_FILE/i.test(combined)) {
@@ -750,3 +750,4 @@ export class FlowAdapter extends BaseAdapter {
     };
   }
 }
+

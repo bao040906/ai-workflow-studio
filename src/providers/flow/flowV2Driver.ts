@@ -110,14 +110,22 @@ export class FlowV2Driver {
     }
     if (request.ratio) await this.ratio(request.ratio);
     await this.radio(['x1']);
-    if (request.model && !['current', 'current-image', 'current-video'].includes(request.model)) {
+    if (request.model && !['current', 'current-image', 'current-video'].includes(String(request.model).toLowerCase())) {
+      const canonicalModel = String(request.model).toLowerCase().replace(/[^a-z0-9.]+/g, '');
       const models: Record<string, string> = {
-        'nano-banana-2.1': 'Nano Banana 2.1',
-        'nano-banana-pro': 'Nano Banana Pro',
-        'nano-banana-2-lite': 'Nano Banana 2 Lite',
+        'nanobanana2.1': 'Nano Banana 2.1',
+        'nanobananapro': 'Nano Banana Pro',
+        'nanobanana2lite': 'Nano Banana 2 Lite',
       };
-      const name = models[request.model];
-      if (!name || request.mediaType === 'Video') throw Error('CAPABILITY_UNAVAILABLE: unsupported Flow model');
+      const name = models[canonicalModel];
+      if (!name || request.mediaType === 'Video') {
+        // Saved canvases can retain an older Flow model ID (or a video model
+        // name from another provider). Keep the currently selected Flow model
+        // instead of aborting the whole run on a stale selector value.
+        const warning = `FLOW_MODEL_UNAVAILABLE: requested '${request.model}'; kept the model currently selected in Flow.`;
+        this.lastConfigurationWarnings.push(warning);
+        console.warn('[AI Workflow Studio] Flow model fallback', JSON.stringify({ requested: request.model, mediaType: request.mediaType }));
+      } else {
       const modelButton = this.button(['Chọn nhóm mô hình', 'Select model family']);
       modelButton.click();
       const item = await this.wait(
@@ -134,6 +142,7 @@ export class FlowV2Driver {
           this.composer().textContent?.includes(name),
         'model readback ' + name
       );
+      }
     }
     if (request.options?.thinkingLevel && request.options.thinkingLevel !== 'current') {
       const levels: Record<string, string[]> = {
@@ -168,7 +177,9 @@ export class FlowV2Driver {
             new RegExp(`^(Độ dài|Length) ${wanted} (giây|seconds)$`, 'i').test(e.textContent?.trim() || '')
         )
       ) {
-        throw Error('CAPABILITY_UNAVAILABLE: select duration in Flow or use Current');
+        const warning = `FLOW_DURATION_UNAVAILABLE: requested ${request.duration}; kept Flow's current duration because the control is not available.`;
+        this.lastConfigurationWarnings.push(warning);
+        console.warn('[AI Workflow Studio] Flow duration fallback', JSON.stringify({ requested: request.duration }));
       }
     }
     const closeTrigger = this.button(['Điều kiện kích hoạt cài đặt', 'Settings trigger'], this.composer());
@@ -302,6 +313,10 @@ export class FlowV2Driver {
       try {
         attached.push(await this.attach(target.image, target.slot, upload));
       } catch (firstError: any) {
+        // Once Flow has accepted the file input, a missing library tile means
+        // indexing is still pending or ambiguous. Re-uploading here creates
+        // duplicate assets and can leave the picker searching too early.
+        if (/FLOW_UPLOAD_ACCEPTED_ASSET_NOT_INDEXED/.test(String(firstError?.message || firstError))) throw firstError;
         if (this.attachmentReady(target.slot, target.index)) continue;
         if (attachmentPresent(target.slot, target.index)) {
           throw Error(`FLOW_INPUT_PRESENT_BUT_INVALID: ${target.slot} was selected but did not finish loading (${firstError?.message || firstError}).`);
@@ -395,22 +410,26 @@ export class FlowV2Driver {
     const search = await this.wait(() => this.assetSearch(), 'asset search');
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     const setSearch = (value: string) => {
-      setter.call(search, value);
-      search.dispatchEvent(new Event('input', { bubbles: true }));
+      const currentSearch = this.assetSearch() || search;
+      setter.call(currentSearch, value);
+      currentSearch.dispatchEvent(new Event('input', { bubbles: true }));
     };
-
-    const stableId = String(image.id || '').replace(/[^a-z0-9_-]/gi, '_');
-    const prefix = 'ai-studio-' + stableId + '-';
-    if ((image.base64 || reuploadAsb) && stableId) {
-      setSearch(prefix);
-      await new Promise((resolve) => setTimeout(resolve, 350));
-    }
 
     const previousAssetNames = new Set(
       Array.from(document.querySelectorAll('[role=option] .asset-title'))
         .map((e) => e.textContent?.trim())
         .filter(Boolean) as string[]
     );
+
+    const stableId = String(image.id || '').replace(/[^a-z0-9_-]/gi, '_');
+    const prefix = 'ai-studio-' + stableId + '-';
+    // Keep the picker unfiltered while Flow handles the file input. Searching
+    // for the generated name before upload/indexing completes made Flow show an
+    // empty picker, then the node timed out even though the upload was running.
+    if (search.value) {
+      setSearch('');
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
 
     const uploaded = image.base64 || reuploadAsb ? ((await upload(image)) as { name?: string } | null) : null;
     const expectedName = uploaded?.name || preResolvedName;
@@ -445,14 +464,14 @@ export class FlowV2Driver {
       option = await this.wait(
         () => findExactOption(expectedName),
         'uploaded image ' + expectedName,
-        uploaded ? 4000 : 12000
+        uploaded ? 30000 : 20000
       );
     } catch (error) {
       if (!uploaded || !stableId) throw error;
       setSearch(prefix);
-      option = await this.wait(
-        () =>
-          Array.from(document.querySelectorAll<HTMLElement>('[role=option]')).find((e) => {
+      try {
+        option = await this.wait(
+          () => Array.from(document.querySelectorAll<HTMLElement>('[role=option]')).find((e) => {
             const title = e.querySelector('.asset-title')?.textContent?.trim() || '';
             const label = (e.textContent || '').trim().replace(/\s+/g, ' ');
             const kind = e.querySelector('.type-subtitle')?.textContent?.trim();
@@ -467,9 +486,13 @@ export class FlowV2Driver {
               e.getAttribute('aria-busy') !== 'true'
             );
           }),
-        'newly uploaded image for ' + stableId,
-        15000
-      );
+          'newly uploaded image for ' + stableId,
+          20000
+        );
+      } catch (indexError: any) {
+        const waitError = String(indexError?.message || (error as any)?.message || error);
+        throw Error(`FLOW_UPLOAD_ACCEPTED_ASSET_NOT_INDEXED: Flow accepted '${expectedName}', but it did not become selectable in the project library. Wait for the upload to finish and retry this node; the image was not uploaded again. (${waitError})`);
+      }
     }
 
     option.click();
@@ -532,3 +555,4 @@ export class FlowV2Driver {
     return attached;
   }
 }
+
