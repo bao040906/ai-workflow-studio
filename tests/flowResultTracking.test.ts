@@ -31,7 +31,7 @@ it('recovers a uniquely new tile when Flow omits the prompt from its title',()=>
   expect(GoogleFlowDOMDriver.findNewGenerationTile(tracker)).toBe(tile);
   expect(GoogleFlowDOMDriver.findNewMediaOutput(new Set(['https://flow.google.com/asb/before']),tracker.prompt,'Image',tracker)?.url).toBe('https://flow.google.com/asb/after');
  });
- it('retries once when the unchanged draft was not consumed, then returns FLOW_SUBMISSION_NOT_OBSERVED_AFTER_RETRY',async()=>{
+ it('does not resend an unconfirmed Flow draft or its references',async()=>{
   vi.resetModules();
   vi.useFakeTimers();
   let listener:any;
@@ -66,25 +66,25 @@ it('recovers a uniquely new tile when Flow omits the prompt from its title',()=>
    listener({action:'POLL_FLOW_RESULT',payload:{handle:submitRes.executionHandle}},{},resolve);
   });
   expect(midPollRes.state).toBe('running');
-  expect(midPollRes.stage).toBe('submission_retry');
+  expect(midPollRes.stage).toBeUndefined();
   await vi.advanceTimersByTimeAsync(56_000);
   const retryRes:any=await new Promise(resolve=>{
    listener({action:'POLL_FLOW_RESULT',payload:{handle:submitRes.executionHandle}},{},resolve);
   });
-  expect(retryRes.state).toBe('running');
-  expect(retryRes.stage).toBeUndefined();
+  expect(retryRes.state).toBe('needs_reconciliation');
+  expect(retryRes.errorCode).toBe('FLOW_GENERATE_STUCK_AFTER_INPUTS_VERIFIED');
   expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({action:'FLOW_ACTIVATE_GENERATE',payload:{projectId:'proj-idle'}});
   await vi.advanceTimersByTimeAsync(91_000);
   const pollRes:any=await new Promise(resolve=>{
    listener({action:'POLL_FLOW_RESULT',payload:{handle:submitRes.executionHandle}},{},resolve);
   });
   expect(pollRes.state).toBe('needs_reconciliation');
-  expect(pollRes.errorCode).toBe('FLOW_SUBMISSION_NOT_OBSERVED_AFTER_RETRY');
-  expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(2);
+  expect(pollRes.errorCode).toBe('FLOW_GENERATE_STUCK_AFTER_INPUTS_VERIFIED');
+  expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
   vi.useRealTimers();
   vi.unstubAllGlobals();
  });
-it('restores a blank prompt and reattaches missing media before one retry when the first submit was unconfirmed',async()=>{
+it('treats a blank composer after Generate as possibly consumed and never reattaches its image',async()=>{
  vi.resetModules();vi.useFakeTimers();let listener:any;
  const sendMessage=vi.fn().mockResolvedValue({success:true});
  vi.stubGlobal('chrome',{runtime:{onMessage:{addListener:(fn:any)=>{listener=fn;},removeListener:vi.fn()},sendMessage}});
@@ -105,13 +105,14 @@ it('restores a blank prompt and reattaches missing media before one retry when t
  vi.spyOn(content.GoogleFlowDOMDriver,'submitAndConfirm').mockImplementation(async(_button:any,tracked:any,activate?:()=>Promise<void>)=>{await activate?.();tracked.submissionAck='unconfirmed';});
  const reference={id:'ref-1',name:'reference.png',mimeType:'image/png',base64:'aGVsbG8='};
  const submitted:any=await new Promise(resolve=>listener({action:'SUBMIT_FLOW_PROMPT',payload:{tabId:5,jobId:'repair-job',itemId:'repair-item',prompt:'repair prompt',mediaType:'Image',model:'current-image',refMedia:[reference]}},{},resolve));
+ const attachCallsBeforePoll=attach.mock.calls.length;
  editor.value='';
  await vi.advanceTimersByTimeAsync(91_000);
  const result:any=await new Promise(resolve=>listener({action:'POLL_FLOW_RESULT',payload:{handle:submitted.executionHandle}},{},resolve));
- expect(result.state).toBe('running');expect(result.stage).toBe('submission_retry');
- expect(attach).toHaveBeenCalledWith(expect.objectContaining({refMedia:[reference]}),expect.any(Function));
- expect(editor.value).toBe('repair prompt');
- expect(sendMessage.mock.calls.filter((call:any[])=>call[0]?.action==='FLOW_ACTIVATE_GENERATE')).toHaveLength(2);
+ expect(result.state).toBe('needs_reconciliation');expect(result.errorCode).toBe('FLOW_SUBMISSION_ACK_WITHOUT_RESULT');
+ expect(attach).toHaveBeenCalledTimes(attachCallsBeforePoll);
+ expect(editor.value).toBe('');
+ expect(sendMessage.mock.calls.filter((call:any[])=>call[0]?.action==='FLOW_ACTIVATE_GENERATE')).toHaveLength(1);
  vi.useRealTimers();vi.unstubAllGlobals();
 });
 it('does not resend missing composer inputs after Flow acknowledged Generate',async()=>{

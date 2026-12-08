@@ -66,21 +66,34 @@ it('passes Flow /asb/ reference to content script without calling fetch() and pr
  }finally{vi.unstubAllGlobals();}
 });
 
-it('recovers the submitted Flow handle from CHECK_STATUS before polling when submit ack omits it',async()=>{
+it('recovers the submitted Flow handle from CHECK_STATUS without polling inside submit',async()=>{
  const recovered={tabId:17,projectId:'p',jobId:'j',itemId:'i',resultIdentifier:'snap_recovered'};
  const send=vi.fn()
   .mockResolvedValueOnce({projectId:'p',editorPresent:true})
   .mockResolvedValueOnce({success:true,state:'running'})
-  .mockResolvedValueOnce({projectId:'p',editorPresent:true,hasActiveTask:true,executionHandle:recovered})
-  .mockResolvedValueOnce({success:true,state:'running'});
+  .mockResolvedValueOnce({projectId:'p',editorPresent:true,hasActiveTask:true,executionHandle:recovered});
  vi.stubGlobal('chrome',{tabs:{query:vi.fn().mockResolvedValue([{id:17}]),sendMessage:send}});
  try{
   const result=await new FlowAdapter().submit({jobId:'j',itemId:'i',prompt:'test',mediaType:'Image',model:'current-image'});
   expect(result.success).toBe(true);
   expect(result.state).toBe('running');
   expect(result.executionHandle).toMatchObject(recovered);
-  expect(send.mock.calls.map(c=>c[1].action)).toEqual(['CHECK_STATUS','SUBMIT_FLOW_PROMPT','CHECK_STATUS','POLL_FLOW_RESULT']);
-  expect(send.mock.calls[3][1].payload.handle).toMatchObject(recovered);
+  expect(send.mock.calls.map(c=>c[1].action)).toEqual(['CHECK_STATUS','SUBMIT_FLOW_PROMPT','CHECK_STATUS']);
+ }finally{vi.unstubAllGlobals();}
+});
+
+it('returns the Flow handle without waiting for the generation result',async()=>{
+ const handle={tabId:17,projectId:'p',jobId:'j',itemId:'i',resultIdentifier:'snap_1'};
+ const send=vi.fn(async (_tabId:number,message:any)=>{
+  if(message.action==='CHECK_STATUS')return {projectId:'p',editorPresent:true};
+  if(message.action==='SUBMIT_FLOW_PROMPT')return {success:true,state:'running',executionHandle:handle};
+  if(message.action==='POLL_FLOW_RESULT')return new Promise(()=>{});
+ });
+ vi.stubGlobal('chrome',{tabs:{query:vi.fn().mockResolvedValue([{id:17}]),sendMessage:send}});
+ try{
+  const result=await new FlowAdapter().submit({jobId:'j',itemId:'i',prompt:'test',mediaType:'Image',model:'current-image'});
+  expect(result).toMatchObject({success:true,state:'running',executionHandle:handle});
+  expect(send.mock.calls.map(c=>c[1].action)).toEqual(['CHECK_STATUS','SUBMIT_FLOW_PROMPT']);
  }finally{vi.unstubAllGlobals();}
 });
 

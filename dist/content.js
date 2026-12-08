@@ -1139,6 +1139,7 @@
           const editor = GoogleFlowDOMDriver.findEditor();
           const draft = editor instanceof HTMLInputElement || editor instanceof HTMLTextAreaElement ? editor.value : editor?.innerText || "";
           const sameDraft = !!tracked && !!editor && flowPromptMatches(draft, tracked.prompt);
+          if (tracked?.submissionAck === "unconfirmed" && tracked.inputsVerifiedAtSubmit && editor && !draft.trim()) tracked.submissionAck = "draft_consumed";
           let inputsReadyNow = false;
           let inputRecheckError = "";
           if (tracked) {
@@ -1149,62 +1150,15 @@
               inputRecheckError = String(error?.message || error);
             }
           }
-          if (elapsed > 3e4 && !hasPendingUi && submitIdle && tracked?.submissionAck === "unconfirmed" && (tracked.submissionRetryCount || 0) < 1) {
-            tracked.submissionRetryCount = (tracked.submissionRetryCount || 0) + 1;
-            console.warn("[AI Workflow Studio] Flow submission unconfirmed; repairing missing prompt/media before one guarded retry", JSON.stringify({ resultIdentifier, projectId: handle.projectId, elapsedMs: elapsed, referenceCount: tracked.expectedReferenceCount || 0, frames: tracked.expectedFrames }));
-            void (async () => {
-              try {
-                const editorNow = GoogleFlowDOMDriver.findEditor();
-                const currentDraft = editorNow ? GoogleFlowDOMDriver.editorText(editorNow) : "";
-                if (!sameDraft) {
-                  if (currentDraft.trim()) throw Error("FLOW_DRAFT_CHANGED_BY_USER: refusing to overwrite non-empty prompt text.");
-                  await GoogleFlowDOMDriver.ensurePrompt(tracked.prompt);
-                  const restoredEditor = GoogleFlowDOMDriver.findEditor();
-                  if (!restoredEditor || !flowPromptMatches(GoogleFlowDOMDriver.editorText(restoredEditor), tracked.prompt)) throw Error("FLOW_PROMPT_REPAIR_FAILED: could not restore the original prompt.");
-                }
-                const uploadOnce = async (file) => {
-                  let uploadFile = file;
-                  if (!file.base64 && file.url?.startsWith("https://flow.google.com/asb/")) {
-                    const read = await chrome.runtime.sendMessage({ action: "FLOW_READ_ASB_IMAGE", payload: { url: file.url } });
-                    if (!read?.success || !read.result?.base64) throw Error(read?.error || "FLOW_REFERENCE_ASB_UNAVAILABLE");
-                    const mimeType = read.result.mimeType;
-                    const extension = mimeType === "image/jpeg" ? "jpg" : mimeType === "image/webp" ? "webp" : "png";
-                    uploadFile = { ...file, base64: read.result.base64, mimeType, name: `ai-studio-${String(file.id).replace(/[^a-z0-9_-]/gi, "_")}-${Date.now()}.${extension}` };
-                  }
-                  const upload = await chrome.runtime.sendMessage({ action: "FLOW_ATTACH_FILE", payload: { file: uploadFile } });
-                  if (!upload?.success) throw Error(upload?.error || "FLOW_UPLOAD_FAILED");
-                  return upload.result;
-                };
-                await FlowV2Driver.attachInputs({ refMedia: tracked.refMedia || [], frames: tracked.frames }, uploadOnce);
-                FlowV2Driver.assertFramesReady({ frames: tracked.frames });
-                FlowV2Driver.assertReferencesReady({ refMedia: tracked.refMedia || [] });
-                const repairedEditor = GoogleFlowDOMDriver.findEditor();
-                if (!repairedEditor || !flowPromptMatches(GoogleFlowDOMDriver.editorText(repairedEditor), tracked.prompt)) throw Error("FLOW_DRAFT_VERIFICATION_FAILED: repaired prompt does not match the submitted prompt.");
-                const retryButton = await FlowV2Driver.wait(() => {
-                  const button = GoogleFlowDOMDriver.findSubmitButton();
-                  return button && !button.disabled && button.getAttribute("aria-disabled") !== "true" && button;
-                }, "Generate enabled after Flow input repair");
-                await GoogleFlowDOMDriver.submitAndConfirm(retryButton, tracked, async () => {
-                  const reply = await chrome.runtime.sendMessage({ action: "FLOW_ACTIVATE_GENERATE", payload: { projectId: handle.projectId } });
-                  if (!reply?.success) throw Error(reply?.error || "FLOW_GENERATE_RETRY_FAILED");
-                });
-                tracked.createdAt = Date.now();
-                sendResponse({ success: true, state: "running", stage: "submission_retry", message: "Flow had no submission acknowledgement; missing prompt/media were repaired and one guarded retry was sent.", executionHandle: handle });
-              } catch (error) {
-                sendResponse({ success: false, state: "needs_reconciliation", errorCode: "FLOW_SUBMISSION_REPAIR_FAILED", stage: "submit", error: `Flow did not acknowledge the first submission and the guarded prompt/media repair failed: ${error?.message || error}`, userActionPrompt: "Inspect the Flow composer and generated tiles. The workflow did not send another Generate action after the repair failed.", executionHandle: handle });
-              }
-            })();
-            return true;
-          }
           if (elapsed > 9e4 && !hasPendingUi && submitIdle) {
-            const retried = (tracked?.submissionRetryCount || 0) > 0;
+            const accepted = tracked?.submissionAck === "new_tile" || tracked?.submissionAck === "generate_disabled" || tracked?.submissionAck === "draft_consumed";
             const inputStateChanged = !!tracked?.inputsVerifiedAtSubmit && (!sameDraft || !inputsReadyNow);
             sendResponse({
               success: false,
               state: "needs_reconciliation",
-              errorCode: tracked?.submissionAck === "new_tile" || tracked?.submissionAck === "generate_disabled" ? "FLOW_SUBMISSION_ACK_WITHOUT_RESULT" : retried ? "FLOW_SUBMISSION_NOT_OBSERVED_AFTER_RETRY" : inputStateChanged ? "FLOW_SUBMISSION_INPUTS_CHANGED_ON_RECHECK" : tracked?.inputsVerifiedAtSubmit ? "FLOW_GENERATE_STUCK_AFTER_INPUTS_VERIFIED" : "FLOW_SUBMISSION_NOT_OBSERVED",
-              error: retried ? `Flow still shows the unchanged prompt and idle Generate button after one guarded retry; no generation tile/progress was observed after ${Math.round(elapsed / 1e3)}s for task ${handle.jobId}/${handle.itemId}.` : tracked?.submissionAck === "new_tile" || tracked?.submissionAck === "generate_disabled" ? `Flow acknowledged the Generate action, but the result tile/progress was not available for this handle after ${Math.round(elapsed / 1e3)}s. The prompt/media were not resent to avoid creating a duplicate task (${handle.jobId}/${handle.itemId}).` : inputStateChanged ? `The pre-submit inputs were verified, but the live recheck found ${!sameDraft ? "the prompt is no longer an exact match" : inputRecheckError || "a requested image/frame missing or not loaded"}. No automatic resend was made; inspect this Flow draft before reconciling task ${handle.jobId}/${handle.itemId}.` : tracked?.inputsVerifiedAtSubmit ? `Flow image/frame input(s) and full prompt were verified in the composer before Generate, but no generation tile/progress appeared after ${Math.round(elapsed / 1e3)}s for task ${handle.jobId}/${handle.itemId}. The task is stuck at Flow's Generate acknowledgement/dispatch stage; do not add duplicate inputs.` : `No active Flow generation tile or progress was observed after ${Math.round(elapsed / 1e3)}s for task ${handle.jobId}/${handle.itemId}.`,
-              userActionPrompt: tracked?.submissionAck === "new_tile" || tracked?.submissionAck === "generate_disabled" ? "Flow showed signs that the original Generate action was accepted. Inspect the Flow project before retrying to avoid a duplicate." : inputStateChanged ? "Flow prompt or media changed after the pre-submit check. The workflow restores only blank/missing inputs when the original submission was unconfirmed. Inspect the Flow draft before another manual run." : tracked?.inputsVerifiedAtSubmit ? "The exact prompt and loaded image/frame inputs were rechecked. One guarded resend is attempted only after an unconfirmed submission; inspect the Flow tab before another manual run." : "Inspect the Flow tab to verify whether generation started before retrying.",
+              errorCode: accepted ? "FLOW_SUBMISSION_ACK_WITHOUT_RESULT" : inputStateChanged ? "FLOW_SUBMISSION_INPUTS_CHANGED_ON_RECHECK" : tracked?.inputsVerifiedAtSubmit ? "FLOW_GENERATE_STUCK_AFTER_INPUTS_VERIFIED" : "FLOW_SUBMISSION_NOT_OBSERVED",
+              error: accepted ? `Flow consumed or acknowledged the Generate draft, but the result tile/progress was not available for this handle after ${Math.round(elapsed / 1e3)}s. The prompt/media were not resent to avoid creating a duplicate task (${handle.jobId}/${handle.itemId}).` : inputStateChanged ? `The pre-submit inputs were verified, but the live recheck found ${!sameDraft ? "the prompt is no longer an exact match" : inputRecheckError || "a requested image/frame missing or not loaded"}. No automatic resend was made; inspect this Flow draft before reconciling task ${handle.jobId}/${handle.itemId}.` : tracked?.inputsVerifiedAtSubmit ? `Flow image/frame input(s) and full prompt were verified in the composer before Generate, but no generation tile/progress appeared after ${Math.round(elapsed / 1e3)}s for task ${handle.jobId}/${handle.itemId}. The task is stuck at Flow's Generate acknowledgement/dispatch stage; do not add duplicate inputs.` : `No active Flow generation tile or progress was observed after ${Math.round(elapsed / 1e3)}s for task ${handle.jobId}/${handle.itemId}.`,
+              userActionPrompt: accepted ? "Flow showed signs that the original Generate action was accepted. Inspect the Flow project before retrying to avoid a duplicate." : inputStateChanged ? "Flow prompt or media changed after the pre-submit check. No automatic resend was made; inspect the Flow draft before another manual run." : tracked?.inputsVerifiedAtSubmit ? "The exact prompt and loaded image/frame inputs were rechecked. No automatic resend was made without proof Flow rejected the first action." : "Inspect the Flow tab to verify whether generation started before retrying.",
               executionHandle: handle,
               handle
             });
@@ -1479,25 +1433,9 @@
               sendBtn.click();
               return waitForAcceptance();
             };
-            let sendState = await sendCurrentDraft();
-            if (sendState === "ambiguous") {
-              throw Error("MUSE_SUBMISSION_UNCERTAIN: Muse changed or consumed composer inputs without exposing a reliable task signal; refusing to resend and risk a duplicate.");
-            }
-            if (sendState === "unchanged") {
-              if (accepted()) throw Error("MUSE_SUBMISSION_UNCERTAIN: Muse accepted the first request during recheck.");
-              const livePrompt = readEditor();
-              if (livePrompt.trim() && livePrompt !== prompt) throw Error("MUSE_SUBMISSION_UNCERTAIN: prompt changed after the first send; refusing a duplicate submission.");
-              if (!livePrompt.trim()) {
-                writePrompt();
-                await new Promise((r) => setTimeout(r, 150));
-              }
-              await ensureReferenceMedia(false);
-              if (readEditor() !== prompt || !await waitForAttachedRefs(5e3)) throw Error("MUSE_INPUT_REPAIR_FAILED: prompt or reference image was not restored.");
-              if (accepted()) throw Error("MUSE_SUBMISSION_UNCERTAIN: Muse accepted the first request during input repair.");
-              const retryControl = await waitForMuseSendControl(museEditor);
-              if (!retryControl.isConnected || isMuseSendControlDisabled(retryControl)) throw Error("MUSE_SUBMISSION_UNCERTAIN: send control is no longer ready after first submit.");
-              sendState = await sendCurrentDraft();
-              if (sendState !== "accepted") throw Error("MUSE_SUBMIT_RETRY_NOT_ACCEPTED: one guarded retry was sent but Muse showed no acceptance signal; inspect the thread before another run.");
+            const sendState = await sendCurrentDraft();
+            if (sendState !== "accepted") {
+              throw Error("MUSE_SUBMISSION_UNCERTAIN: Muse did not expose a reliable task signal after Send; inspect the thread before another run.");
             }
             const threadId = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
             submitted = true;

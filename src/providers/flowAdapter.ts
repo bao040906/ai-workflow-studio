@@ -547,18 +547,11 @@ export class FlowAdapter extends BaseAdapter {
               }
 
               executionHandle.autoDownload = !!request.options?.autoDownload;
-              const pollRes = await chrome.tabs.sendMessage(tabId, {
-                action: 'POLL_FLOW_RESULT',
-                payload: { handle: executionHandle },
-              });
-
-              if (pollRes?.success && pollRes?.state === 'completed' && pollRes.outputs?.length > 0) {
-                return this.finishDownload(
-                  { ...pollRes, success: true, state: 'completed', outputs: pollRes.outputs, executionHandle },
-                  executionHandle
-                );
-              }
-
+              // Return the confirmed handle immediately. Polling here keeps the
+              // external Canvas -> service-worker message open until Flow finishes;
+              // Chrome can close that channel and Canvas loses the handle even
+              // though the generation later succeeds. The workflow engine polls
+              // this exact handle through FLOW_WEB_POLL in separate requests.
               return {
                 success: true,
                 state: 'running',

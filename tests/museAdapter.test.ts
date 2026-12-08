@@ -516,15 +516,15 @@ it('does not report Muse running when Send leaves the prompt in the composer', a
       action: 'SUBMIT_MUSE_PROMPT', payload: { tabId: 42, jobId: 'stuck', itemId: 'draft', prompt: 'make video', mediaType: 'Video' },
     }, {}, resolve));
     await vi.runAllTimersAsync();
-    expect(await response).toMatchObject({ success: false, state: 'needs_reconciliation', errorCode: 'MUSE_SUBMIT_RETRY_NOT_ACCEPTED' });
-    expect(click).toHaveBeenCalledTimes(2);
+    expect(await response).toMatchObject({ success: false, state: 'needs_reconciliation', errorCode: 'MUSE_SUBMISSION_UNCERTAIN' });
+    expect(click).toHaveBeenCalledTimes(1);
     expect((document.querySelector('textarea') as HTMLTextAreaElement).value).toBe('make video');
   } finally {
     vi.useRealTimers();
   }
 });
 
-it('restores a missing Muse prompt and reference image before one retry', async () => {
+it('does not restore a consumed Muse prompt and reference image after Send', async () => {
   vi.useFakeTimers();
   try {
     vi.resetModules();
@@ -572,11 +572,10 @@ it('restores a missing Muse prompt and reference image before one retry', async 
       },
     }, {}, resolve));
     await vi.runAllTimersAsync();
-    expect(await response).toMatchObject({ success: true, state: 'running' });
-    expect(clicks).toBe(2);
-    expect(attachedFiles).toHaveLength(1);
-    expect(attachedFiles[0].name).toBe('reference.png');
-    expect(attachedFiles[0].size).toBe(3);
+    expect(await response).toMatchObject({ success: false, state: 'needs_reconciliation', errorCode: 'MUSE_SUBMISSION_UNCERTAIN' });
+    expect(clicks).toBe(1);
+    expect(attachedFiles).toHaveLength(0);
+    expect(editor.value).toBe('');
   } finally {
     vi.useRealTimers();
   }
