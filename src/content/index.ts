@@ -549,6 +549,21 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
 
       const cached=completedResults.get(resultIdentifier);
       if(cached){sendResponse(cached);return true;}
+      const preparingTask = activeFlowTask;
+      // A timed-out Canvas bridge can recover the active handle while Flow is
+      // still attaching inputs. The snapshot is created only after that work
+      // finishes, so keep polling this exact task instead of failing early.
+      if (
+        resultIdentifier &&
+        !preSubmitSnapshots.has(resultIdentifier) &&
+        preparingTask !== null &&
+        preparingTask.resultIdentifier === resultIdentifier &&
+        preparingTask.jobId === handle?.jobId &&
+        preparingTask.itemId === handle?.itemId
+      ) {
+        sendResponse({success:true,state:'running',executionHandle:handle});
+        return true;
+      }
       // CRITICAL FIX: Snapshot must exist!
       // If snapshot is lost or missing, MUST report needs_reconciliation.
       // NEVER fallback to an empty Set which would falsely match old pre-existing media!

@@ -294,6 +294,12 @@ export class WorkflowEngine {
         };
         let res = await adapter.submit(submitPayload);
 
+        const isRecoverableUncertainty = (r: { state?: string; errorCode?: string }) =>
+          r.state === 'needs_reconciliation' &&
+          ![
+            'FLOW_PROJECT_CHANGED', 'FLOW_TAB_UNREACHABLE', 'FLOW_SNAPSHOT_LOST',
+            'FLOW_HANDLE_MISSING', 'FLOW_BUSY_HANDLE_MISSING',
+          ].includes(r.errorCode || '');
         const isTransientPollTimeout = (r: { state?: string; errorCode?: string }) =>
           r.state === 'needs_reconciliation' &&
           (r.errorCode === 'FLOW_POLL_TIMEOUT' || r.errorCode === 'FLOW_BRIDGE_TIMEOUT');
@@ -340,7 +346,7 @@ export class WorkflowEngine {
           }
         }
         if (
-          (res.state === 'running' || isTransientPollTimeout(res)) &&
+          (res.state === 'running' || isRecoverableUncertainty(res)) &&
           !hasValidFlowHandle(res.executionHandle)
         ) {
           const recovered = await recoverFlowExecutionHandle(adapter, submitPayload);
@@ -357,9 +363,14 @@ export class WorkflowEngine {
             };
           }
         }
-        let pollTimeoutRetries = 0;
+        // A bridge timeout or a missing submit acknowledgement does not mean
+        // Flow rejected the request. Keep the same task running while the Flow
+        // tab repairs its draft or finishes generation; never submit it again.
+        const shouldPoll = (r: any) =>
+          r.state === 'running' ||
+          (isRecoverableUncertainty(r) && hasValidFlowHandle(r.executionHandle));
         while (
-          (res.state === 'running' || (isTransientPollTimeout(res) && pollTimeoutRetries < 5)) &&
+          shouldPoll(res) &&
           Date.now() < deadline
         ) {
           if (!hasValidFlowHandle(res.executionHandle)) {
@@ -372,8 +383,6 @@ export class WorkflowEngine {
             };
             break;
           }
-          if (isTransientPollTimeout(res)) pollTimeoutRetries += 1;
-          else pollTimeoutRetries = 0;
           await new Promise(resolve=>setTimeout(resolve,5000));
           res=await adapter.getJobStatus(res.executionHandle);
         }

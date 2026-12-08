@@ -1050,6 +1050,11 @@
           sendResponse(cached);
           return true;
         }
+        const preparingTask = activeFlowTask;
+        if (resultIdentifier && !preSubmitSnapshots.has(resultIdentifier) && preparingTask !== null && preparingTask.resultIdentifier === resultIdentifier && preparingTask.jobId === handle?.jobId && preparingTask.itemId === handle?.itemId) {
+          sendResponse({ success: true, state: "running", executionHandle: handle });
+          return true;
+        }
         if (!resultIdentifier || !preSubmitSnapshots.has(resultIdentifier)) {
           sendResponse({
             success: false,
