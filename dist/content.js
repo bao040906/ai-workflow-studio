@@ -53,15 +53,19 @@
       throw Error("FLOW_TIMEOUT: " + description);
     }
     /** Flow can take a while to finish uploading and indexing a newly selected file. */
-    static async waitAtInterval(read, description, intervalMs = 5e3) {
+    static async waitAtInterval(read, description, intervalMs = 5e3, timeoutMs = 12e4) {
+      const deadline = Date.now() + timeoutMs;
       let checks = 0;
-      while (true) {
+      while (Date.now() < deadline) {
         const value = read();
         if (value) return value;
         checks += 1;
         if (checks % 12 === 0) console.info("[FlowV2Driver] Still waiting for uploaded image in Flow library:", description);
         await new Promise((resolve) => setTimeout(resolve, intervalMs));
       }
+      throw Error(
+        "FLOW_UPLOAD_ACCEPTED_ASSET_NOT_INDEXED: Flow accepted the file, but the image did not appear in the project library within " + Math.round(timeoutMs / 1e3) + " seconds: " + description
+      );
     }
     static selected(e) {
       return e.getAttribute("aria-checked") === "true" || e.getAttribute("aria-selected") === "true" || e.getAttribute("aria-pressed") === "true" || e.getAttribute("data-state") === "checked";
@@ -228,6 +232,17 @@
         }
       }
     }
+    /** A current-run receipt must still point to the same composer thumbnail. */
+    static assertAttachedReceipts(request, attached) {
+      const targets = request.frames ? [request.frames.firstFrame && ["first", 0], request.frames.lastFrame && ["last", 0]].filter(Boolean) : (request.refMedia || []).map((_, index) => ["reference", index]);
+      for (const [slot, index] of targets) {
+        const receipt = attached.find((item) => item.slot === slot && (item.index || 0) === index);
+        const current = slot === "reference" ? this.images()[index] : this.composer().querySelectorAll(".frame-trigger")[slot === "first" ? 0 : 1]?.querySelector("img");
+        if (!receipt?.src || !current?.src || canonicalizeFlowMediaUrl(receipt.src) !== canonicalizeFlowMediaUrl(current.src) || !this.attachmentReady(slot, index)) {
+          throw Error(`FLOW_INPUT_IDENTITY_UNVERIFIED: ${slot} ${index + 1} is not the image attached for this run. Submission blocked.`);
+        }
+      }
+    }
     /** Recheck the attachment count and loaded thumbnails before a guarded resend. */
     static assertTrackedInputsReady(referenceCount = 0, frames = { first: false, last: false }) {
       this.assertReferencesReady({ refMedia: Array.from({ length: Math.max(0, referenceCount) }, () => ({})) });
@@ -265,7 +280,7 @@
           throw Error(`FLOW_INPUT_PRESENT_BUT_INVALID: ${target.slot}${target.slot === "reference" ? ` ${target.index + 1}` : ""} exists in the composer but is not loaded; refusing to add a duplicate.`);
         }
         try {
-          attached.push(await this.attach(target.image, target.slot, upload));
+          attached.push({ ...await this.attach(target.image, target.slot, upload), index: target.index });
         } catch (firstError) {
           if (/FLOW_UPLOAD_ACCEPTED_ASSET_NOT_INDEXED/.test(String(firstError?.message || firstError))) throw firstError;
           if (this.attachmentReady(target.slot, target.index)) continue;
@@ -273,7 +288,7 @@
             throw Error(`FLOW_INPUT_PRESENT_BUT_INVALID: ${target.slot} was selected but did not finish loading (${firstError?.message || firstError}).`);
           }
           try {
-            attached.push(await this.attach(target.image, target.slot, upload));
+            attached.push({ ...await this.attach(target.image, target.slot, upload), index: target.index });
           } catch (repairError) {
             if (this.attachmentReady(target.slot, target.index)) continue;
             throw Error(`FLOW_INPUT_REPAIR_FAILED: could not attach missing ${target.slot}${target.slot === "reference" ? ` ${target.index + 1}` : ""}; first attempt: ${firstError?.message || firstError}; repair attempt: ${repairError?.message || repairError}`);
@@ -303,11 +318,14 @@
       const root = this.assetPickerRoot(search);
       const controls = () => Array.from(root.querySelectorAll('button,[role="tab"],[role="button"],[role="menuitem"]')).filter(visible);
       const findImageFilter = () => controls().find((element) => {
+        const title = element.querySelector(
+          ".mat-mdc-list-item-title,.mdc-list-item__primary-text,.side-nav-list-item-title,[matlistitemtitle]"
+        )?.textContent;
         const labels = [
           element.getAttribute("aria-label"),
           element.getAttribute("title"),
           element.querySelector(".toggle-text")?.textContent,
-          element.textContent
+          title || element.textContent
         ].filter(Boolean).map((value) => String(value).trim().replace(/\s+/g, " ").toLowerCase());
         return labels.some((label) => ["h\xECnh \u1EA3nh", "images", "image"].includes(label));
       });
@@ -342,7 +360,7 @@
         const candidates = [img.currentSrc, img.src, img.getAttribute("src")].filter(Boolean);
         return candidates.some((src) => canonicalizeFlowMediaUrl(src) === target);
       });
-      const matchedTile = tiles.find((tile) => tileMatches(tile, "flow-image-tile img")) || tiles.find((tile) => tileMatches(tile, "img"));
+      const matchedTile = tiles.find((tile) => tileMatches(tile, "flow-image-tile img"));
       if (!matchedTile) return "";
       const label = usableFlowAssetName(matchedTile.getAttribute("aria-label") || "") || usableFlowAssetName(matchedTile.querySelector(".asset-title")?.textContent || "");
       return label;
@@ -362,15 +380,46 @@
       }
       await this.wait(() => this.assetSearch(), "asset picker");
     }
+    /** Flow can reuse an existing library asset for identical uploaded pixels.
+     * A filename prefix alone never establishes that the reused asset is ours. */
+    static async matchesUploadedImage(image, option) {
+      const thumbnail = option.querySelector("img");
+      if (!image.base64 || !thumbnail?.src) return false;
+      try {
+        const original = new Image();
+        original.src = `data:${image.mimeType};base64,${image.base64}`;
+        await Promise.all([original.decode(), thumbnail.decode()]);
+        const sample = (source) => {
+          const canvas = document.createElement("canvas");
+          canvas.width = canvas.height = 48;
+          const context = canvas.getContext("2d", { willReadFrequently: true });
+          if (!context) throw Error("FLOW_IMAGE_COMPARE_UNAVAILABLE");
+          context.drawImage(source, 0, 0, 48, 48);
+          return context.getImageData(0, 0, 48, 48).data;
+        };
+        const expected = sample(original);
+        const actual = sample(thumbnail);
+        let difference = 0;
+        for (let i = 0; i < expected.length; i += 4) {
+          difference += Math.abs(expected[i] - actual[i]);
+          difference += Math.abs(expected[i + 1] - actual[i + 1]);
+          difference += Math.abs(expected[i + 2] - actual[i + 2]);
+        }
+        return difference / (48 * 48 * 3) < 9;
+      } catch {
+        return false;
+      }
+    }
     static async attach(image, slot, upload) {
       const before = this.images().length;
       const beforeVideos = this.composer().querySelectorAll("flow-video-ingredient-chip").length;
       const flowLibraryName = !image.base64 ? this.findFlowLibraryName(image.url) : "";
       const reuploadAsb = !image.base64 && isFlowAsbUrl(image.url) && !flowLibraryName;
-      const preResolvedName = flowLibraryName || usableFlowAssetName(image.existingName) || usableFlowAssetName(image.name);
-      if (!image.base64 && !reuploadAsb && !preResolvedName) {
+      const preResolvedName = flowLibraryName || usableFlowAssetName(image.existingName);
+      const needsUpload = !!image.base64 || reuploadAsb || !!image.url && !isFlowAsbUrl(image.url) || !!image.blob;
+      if (!needsUpload && !preResolvedName) {
         throw Error(
-          "FLOW_LIBRARY_ASSET_NOT_FOUND: generated Flow image is no longer in the open project library. Re-run the preceding image node first."
+          "FLOW_REFERENCE_BYTES_MISSING: reference has only a filename. Pass its URL, image bytes, or a verified Flow library asset name before opening the picker."
         );
       }
       await this.openPicker(slot);
@@ -382,17 +431,14 @@
         setter.call(currentSearch, value);
         currentSearch.dispatchEvent(new Event("input", { bubbles: true }));
       };
-      const previousAssetNames = new Set(
-        Array.from(document.querySelectorAll("[role=option] .asset-title")).map((e) => e.textContent?.trim()).filter(Boolean)
-      );
       const stableId = String(image.id || "").replace(/[^a-z0-9_-]/gi, "_");
       const prefix = "ai-studio-" + stableId + "-";
       if (search.value) {
         setSearch("");
         await new Promise((resolve) => setTimeout(resolve, 250));
       }
-      const uploaded = image.base64 || reuploadAsb ? await upload(image) : null;
-      const expectedName = uploaded?.name || preResolvedName;
+      const uploaded = needsUpload ? await upload(image) : null;
+      const expectedName = uploaded?.name || (needsUpload ? usableFlowAssetName(image.name) : preResolvedName);
       if (!expectedName) {
         throw Error(
           "FLOW_LIBRARY_ASSET_NOT_FOUND: generated Flow image is no longer in the open project library. Re-run the preceding image node first."
@@ -410,23 +456,49 @@
         return correct && isReadyImageOption(e);
       });
       let option;
-      if (uploaded) {
-        option = await this.waitAtInterval(() => {
-          const exact = findExactOption(expectedName);
-          if (exact) return exact;
-          if (!stableId) return void 0;
-          return Array.from(document.querySelectorAll("[role=option]")).find((e) => {
-            const title = e.querySelector(".asset-title")?.textContent?.trim() || "";
-            return title.startsWith(prefix) && /\.(png|jpe?g|webp)$/i.test(title) && !previousAssetNames.has(title) && isReadyImageOption(e);
-          });
-        }, "new uploaded image ready in project library: " + expectedName);
+      if (needsUpload) {
+        setSearch(expectedName);
+        try {
+          option = await this.waitAtInterval(
+            () => findExactOption(expectedName),
+            "uploaded image ready in project library: " + expectedName,
+            1e3,
+            15e3
+          );
+        } catch (exactSearchError) {
+          if (!stableId || !image.base64) throw exactSearchError;
+          setSearch(prefix);
+          const checked = /* @__PURE__ */ new Set();
+          const deadline = Date.now() + 3e4;
+          let matched;
+          while (Date.now() < deadline && !matched) {
+            const candidates = Array.from(document.querySelectorAll("[role=option]")).filter((e) => {
+              const title = e.querySelector(".asset-title")?.textContent?.trim() || "";
+              return title.startsWith(prefix) && /\.(png|jpe?g|webp)$/i.test(title) && isReadyImageOption(e);
+            });
+            for (const candidate of candidates) {
+              const title = candidate.querySelector(".asset-title")?.textContent?.trim() || "";
+              if (checked.has(title)) continue;
+              checked.add(title);
+              if (await this.matchesUploadedImage(image, candidate)) {
+                matched = candidate;
+                break;
+              }
+            }
+            if (!matched) await new Promise((resolve) => setTimeout(resolve, 1e3));
+          }
+          if (!matched) throw Error("FLOW_UPLOAD_IMAGE_NOT_VERIFIED: uploaded image was not found in the Flow library by name or matching pixels. Submission blocked.");
+          option = matched;
+        }
         const actualName = option.querySelector(".asset-title")?.textContent?.trim() || expectedName;
-        setSearch(actualName);
-        option = await this.wait(
-          () => findExactOption(actualName),
-          "uploaded image search result " + actualName,
-          2e4
-        );
+        if (actualName !== expectedName) {
+          setSearch(actualName);
+          option = await this.wait(
+            () => findExactOption(actualName),
+            "uploaded image search result " + actualName,
+            2e4
+          );
+        }
       } else {
         setSearch(expectedName);
         option = await this.wait(
@@ -435,6 +507,7 @@
           2e4
         );
       }
+      const selectedThumbnail = option.querySelector("img")?.currentSrc || option.querySelector("img")?.src || "";
       option.click();
       const attachedChip = () => {
         if (this.composer().querySelectorAll("flow-video-ingredient-chip").length > beforeVideos) {
@@ -455,6 +528,9 @@
       if (next instanceof HTMLButtonElement) next.click();
       const chip = await this.wait(attachedChip, "reference attached");
       await this.wait(() => chip.complete && chip.naturalWidth > 0 && !chip.closest("[aria-busy=true]"), "reference loaded");
+      if (isFlowAsbUrl(selectedThumbnail) && isFlowAsbUrl(chip.src) && canonicalizeFlowMediaUrl(selectedThumbnail) !== canonicalizeFlowMediaUrl(chip.src)) {
+        throw Error("FLOW_INPUT_IDENTITY_UNVERIFIED: selected library thumbnail differs from the image attached to the composer.");
+      }
       return {
         name: option.querySelector(".asset-title")?.textContent?.trim() || expectedName,
         slot,
@@ -471,11 +547,12 @@
       const existingFirst = !!frameSlots[0]?.querySelector("img");
       const existingLast = !!frameSlots[1]?.querySelector("img");
       const occupied = !!(existingPrompt || existingImages || existingFirst || existingLast || composer.querySelector("flow-video-ingredient-chip"));
-      if (occupied && (!requestedPrompt || existingPrompt !== requestedPrompt || !!composer.querySelector("flow-video-ingredient-chip") || existingImages > requiredImages || existingFirst && !request.frames?.firstFrame || existingLast && !request.frames?.lastFrame || request.frames && existingImages > 0)) {
+      if (occupied && (requiredImages > 0 || request.frames?.firstFrame || request.frames?.lastFrame || !requestedPrompt || existingPrompt !== requestedPrompt || !!composer.querySelector("flow-video-ingredient-chip") || existingImages > requiredImages || existingFirst && !request.frames?.firstFrame || existingLast && !request.frames?.lastFrame || request.frames && existingImages > 0)) {
         throw Error("FLOW_DRAFT_NOT_EMPTY: current Flow draft differs from this node; save or clear it before retrying");
       }
       await this.configure(request);
       const attached = await this.attachInputs(request, upload);
+      this.assertAttachedReceipts(request, attached);
       return attached;
     }
   };
@@ -909,6 +986,7 @@
             promptRepaired = (await GoogleFlowDOMDriver.ensurePrompt(payload.prompt)).repaired || promptRepaired;
             FlowV2Driver.assertFramesReady(payload);
             FlowV2Driver.assertReferencesReady(payload);
+            FlowV2Driver.assertAttachedReceipts(payload, attached);
             const finalEditor = GoogleFlowDOMDriver.findEditor();
             if (!finalEditor || !flowPromptMatches(GoogleFlowDOMDriver.editorText(finalEditor), payload.prompt)) throw Error("FLOW_DRAFT_VERIFICATION_FAILED: prompt readback no longer matches after attachment verification.");
             draftInputsVerified = true;
@@ -1066,7 +1144,7 @@
               inputRecheckError = String(error?.message || error);
             }
           }
-          if (elapsed > 9e4 && !hasPendingUi && submitIdle && tracked?.submissionAck === "unconfirmed" && (tracked.submissionRetryCount || 0) < 1) {
+          if (elapsed > 3e4 && !hasPendingUi && submitIdle && tracked?.submissionAck === "unconfirmed" && (tracked.submissionRetryCount || 0) < 1) {
             tracked.submissionRetryCount = (tracked.submissionRetryCount || 0) + 1;
             console.warn("[AI Workflow Studio] Flow submission unconfirmed; repairing missing prompt/media before one guarded retry", JSON.stringify({ resultIdentifier, projectId: handle.projectId, elapsedMs: elapsed, referenceCount: tracked.expectedReferenceCount || 0, frames: tracked.expectedFrames }));
             void (async () => {
@@ -1371,7 +1449,6 @@
               const thread = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
               if (thread && thread !== "new" && thread !== originalThread) return true;
               if (promptOccurrences() > baselinePromptCount) return true;
-              if (prompt.trim() && !readEditor().trim()) return true;
               return Array.from(composerRoot().querySelectorAll('button, [role="button"], input[type="submit"]')).some((control) => {
                 const label = [control.getAttribute("aria-label"), control.getAttribute("title"), control.getAttribute("data-testid"), control.innerText].filter(Boolean).join(" ");
                 return /stop|cancel|hủy|đang tạo|generating/i.test(label);
@@ -1379,18 +1456,16 @@
             };
             const waitForAcceptance = async () => {
               const deadline = Date.now() + 25e3;
-              let referencesMissingSince = 0;
               while (Date.now() < deadline) {
                 if (accepted()) return "accepted";
-                const livePrompt = readEditor();
-                if (livePrompt !== prompt) return livePrompt.trim() ? "ambiguous" : "accepted";
-                if (refs.length && !attachedRefs()) {
-                  if (!referencesMissingSince) referencesMissingSince = Date.now();
-                  if (Date.now() - referencesMissingSince >= 5e3) return "ambiguous";
-                } else referencesMissingSince = 0;
+                const livePrompt2 = readEditor();
+                if (livePrompt2 !== prompt && livePrompt2.trim()) return "ambiguous";
                 await new Promise((r) => setTimeout(r, 200));
               }
-              return accepted() ? "accepted" : "unchanged";
+              if (accepted()) return "accepted";
+              const livePrompt = readEditor();
+              if (livePrompt.trim() && livePrompt !== prompt) return "ambiguous";
+              return "unchanged";
             };
             const sendCurrentDraft = async () => {
               const sendBtn = await waitForMuseSendControl(museEditor);
@@ -1404,8 +1479,16 @@
               throw Error("MUSE_SUBMISSION_UNCERTAIN: Muse changed or consumed composer inputs without exposing a reliable task signal; refusing to resend and risk a duplicate.");
             }
             if (sendState === "unchanged") {
-              if (readEditor() !== prompt) throw Error("MUSE_SUBMISSION_UNCERTAIN: prompt changed after the first send; refusing a duplicate submission.");
-              if (!attachedRefs()) throw Error("MUSE_SUBMISSION_UNCERTAIN: reference media changed after the first send; refusing a duplicate submission.");
+              if (accepted()) throw Error("MUSE_SUBMISSION_UNCERTAIN: Muse accepted the first request during recheck.");
+              const livePrompt = readEditor();
+              if (livePrompt.trim() && livePrompt !== prompt) throw Error("MUSE_SUBMISSION_UNCERTAIN: prompt changed after the first send; refusing a duplicate submission.");
+              if (!livePrompt.trim()) {
+                writePrompt();
+                await new Promise((r) => setTimeout(r, 150));
+              }
+              await ensureReferenceMedia(false);
+              if (readEditor() !== prompt || !await waitForAttachedRefs(5e3)) throw Error("MUSE_INPUT_REPAIR_FAILED: prompt or reference image was not restored.");
+              if (accepted()) throw Error("MUSE_SUBMISSION_UNCERTAIN: Muse accepted the first request during input repair.");
               const retryControl = await waitForMuseSendControl(museEditor);
               if (!retryControl.isConnected || isMuseSendControlDisabled(retryControl)) throw Error("MUSE_SUBMISSION_UNCERTAIN: send control is no longer ready after first submit.");
               sendState = await sendCurrentDraft();

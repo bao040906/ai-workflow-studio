@@ -66,12 +66,13 @@ it('recovers a uniquely new tile when Flow omits the prompt from its title',()=>
    listener({action:'POLL_FLOW_RESULT',payload:{handle:submitRes.executionHandle}},{},resolve);
   });
   expect(midPollRes.state).toBe('running');
+  expect(midPollRes.stage).toBe('submission_retry');
   await vi.advanceTimersByTimeAsync(56_000);
   const retryRes:any=await new Promise(resolve=>{
    listener({action:'POLL_FLOW_RESULT',payload:{handle:submitRes.executionHandle}},{},resolve);
   });
   expect(retryRes.state).toBe('running');
-  expect(retryRes.stage).toBe('submission_retry');
+  expect(retryRes.stage).toBeUndefined();
   expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({action:'FLOW_ACTIVATE_GENERATE',payload:{projectId:'proj-idle'}});
   await vi.advanceTimersByTimeAsync(91_000);
   const pollRes:any=await new Promise(resolve=>{
@@ -97,6 +98,7 @@ it('restores a blank prompt and reattaches missing media before one retry when t
  vi.spyOn(driver.FlowV2Driver,'prepare').mockResolvedValue([]);
  vi.spyOn(driver.FlowV2Driver,'assertFramesReady').mockImplementation(()=>{});
  vi.spyOn(driver.FlowV2Driver,'assertReferencesReady').mockImplementation(()=>{});
+ vi.spyOn(driver.FlowV2Driver,'assertAttachedReceipts').mockImplementation(()=>{});
  vi.spyOn(driver.FlowV2Driver,'assertTrackedInputsReady').mockImplementation(()=>{throw Error('FLOW_REFERENCE_NOT_ATTACHED');});
  const attach=vi.spyOn(driver.FlowV2Driver,'attachInputs').mockResolvedValue([{slot:'reference'}]);
  vi.spyOn(content.GoogleFlowDOMDriver,'clearAndInsertPrompt').mockImplementation(async(_e:any,prompt:string)=>{editor.value=prompt;return true;});
@@ -125,6 +127,7 @@ it('does not resend missing composer inputs after Flow acknowledged Generate',as
  vi.spyOn(driver.FlowV2Driver,'prepare').mockResolvedValue([]);
  vi.spyOn(driver.FlowV2Driver,'assertFramesReady').mockImplementation(()=>{});
  vi.spyOn(driver.FlowV2Driver,'assertReferencesReady').mockImplementation(()=>{});
+ vi.spyOn(driver.FlowV2Driver,'assertAttachedReceipts').mockImplementation(()=>{});
  vi.spyOn(driver.FlowV2Driver,'assertTrackedInputsReady').mockImplementation(()=>{throw Error('FLOW_REFERENCE_NOT_ATTACHED');});
  const attach=vi.spyOn(driver.FlowV2Driver,'attachInputs').mockResolvedValue([]);
  vi.spyOn(content.GoogleFlowDOMDriver,'clearAndInsertPrompt').mockResolvedValue(true);

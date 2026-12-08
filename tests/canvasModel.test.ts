@@ -1,7 +1,7 @@
 import {it,expect,vi} from 'vitest';
 import {manicureBranch} from '../src/workflows/manicureBranch';
 import {duplicateNodes,layoutNodes,validateWorkflow} from '../src/workflows/canvasModel';
-import {WorkflowEngine} from '../src/workflows/engine';
+import {toWorkflowReference,WorkflowEngine} from '../src/workflows/engine';
 it('duplicates a downstream branch with remapped internal edges and cleared execution state',()=>{
  const wf=manicureBranch();const copy=duplicateNodes(wf,['design'],true);const added=copy.nodes.slice(wf.nodes.length);
  expect(added.map(n=>n.data.type)).toEqual(['flow_generate','flow_generate','flow_generate','output']);
@@ -23,6 +23,11 @@ it('stop-on-error prevents later nodes and provider calls are never automaticall
 it('multi-prompt splits only at explicit separator and retains order',async()=>{
  const result=await WorkflowEngine.executeNode({type:'text',label:'prompts',config:{text:'first\n---\nsecond',multiPrompt:true}},{},{slugMap:new Map(),results:new Map()} as any);
  expect(result).toEqual(['first','second']);
+});
+it('preserves Blob-backed image references and media URL aliases for Flow upload',()=>{
+ const image=new Blob(['image bytes'],{type:'image/webp'});
+ expect(toWorkflowReference({id:'local-ref',blob:image,name:'reference.webp'},0)).toEqual({id:'local-ref',type:'image',mimeType:'image/webp',name:'reference.webp',blob:image});
+ expect(toWorkflowReference({mediaUrl:'https://example.com/nail.png'},2)).toEqual({id:'workflow-ref-2',type:'image',url:'https://example.com/nail.png'});
 });
 it('Mention reference filtering does not depend on whether prompt edge comes before media edge',async()=>{
  const wf=manicureBranch();wf.nodes.find(n=>n.id==='reference')!.data.slug='reference';wf.nodes.find(n=>n.id==='design')!.data.config.refMode='Mention';wf.nodes.find(n=>n.id==='designPrompt')!.data.config.text='use @reference';

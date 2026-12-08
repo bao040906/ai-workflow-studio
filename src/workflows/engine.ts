@@ -4,6 +4,34 @@ import { db } from '../storage/db';
 import { getSettings } from '../storage/chromeStorage';
 import {downloadVerifiedVideo} from '../providers/flow/videoDownload';
 
+/** Preserve image bytes and URL aliases when a media node feeds a provider node. */
+export function toWorkflowReference(value: any, index: number) {
+  const id = value?.id || `workflow-ref-${index}`;
+  if (typeof value === 'string') return { id, type: 'image' as const, url: value };
+
+  const isBlob = (candidate: unknown): candidate is Blob =>
+    typeof Blob !== 'undefined' && candidate instanceof Blob;
+  const blob = isBlob(value)
+    ? value
+    : isBlob(value?.blob)
+      ? value.blob
+      : isBlob(value?.outputBlob)
+        ? value.outputBlob
+        : undefined;
+  const url = value?.outputUrl || value?.url || value?.mediaUrl || value?.src || value?.dataUrl ||
+    (typeof value?.data === 'string' && /^data:image\/(?:png|jpeg|webp);/i.test(value.data) ? value.data : undefined);
+  return {
+    id,
+    type: 'image' as const,
+    ...(url ? { url: String(url) } : {}),
+    ...(value?.name ? { name: value.name } : {}),
+    ...(value?.existingName ? { existingName: value.existingName } : {}),
+    ...(value?.mimeType || blob?.type ? { mimeType: value?.mimeType || blob?.type } : {}),
+    ...(value?.base64 ? { base64: value.base64 } : {}),
+    ...(blob ? { blob } : {}),
+  };
+}
+
 function hasValidFlowHandle(handle: any): boolean {
   return !!handle && Number.isInteger(handle.tabId) && handle.tabId > 0 &&
     typeof handle.resultIdentifier === 'string' && handle.resultIdentifier.length > 0;
@@ -210,20 +238,6 @@ export class WorkflowEngine {
       const results=[];for(const prompt of inputs.prompt)results.push(await this.executeNode(data,{...inputs,prompt},ctx));return results;
     }
     const rawReferences = inputs.ref_media ?? inputs.image_ref;
-    const toWorkflowReference = (value: any, index: number) => {
-      if (typeof value === 'string') {
-        return { id: 'workflow-ref-' + index, type: 'image' as const, url: value };
-      }
-      return {
-        id: value?.id || ('workflow-ref-' + index),
-        type: 'image' as const,
-        url: value?.outputUrl || value?.url,
-        ...(value?.name ? { name: value.name } : {}),
-        ...(value?.existingName ? { existingName: value.existingName } : {}),
-        ...(value?.mimeType ? { mimeType: value.mimeType } : {}),
-        ...(value?.base64 ? { base64: value.base64 } : {}),
-      };
-    };
     const references = rawReferences == null ? undefined : [rawReferences].flat(Infinity).map(toWorkflowReference);
 
     const resolvePrompt = (text: string = ''): string => {

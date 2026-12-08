@@ -7,7 +7,7 @@
     "http://127.0.0.1:5174/canvas.html"
   ].includes(location.origin + location.pathname)) return;
 
-  const actions = new Set(["FLOW_BRIDGE_PING", "FLOW_WEB_STATUS", "FLOW_WEB_SUBMIT", "FLOW_WEB_POLL", "MUSE_WEB_STATUS", "MUSE_WEB_SUBMIT", "MUSE_WEB_POLL"]);
+  const actions = new Set(["FLOW_BRIDGE_PING", "FLOW_WEB_STATUS", "FLOW_WEB_SUBMIT", "FLOW_WEB_POLL", "FLOW_WEB_READ_IMAGE", "MUSE_WEB_STATUS", "MUSE_WEB_SUBMIT", "MUSE_WEB_POLL"]);
 
   function sendToExtension(message, allowRetry = true) {
     try {

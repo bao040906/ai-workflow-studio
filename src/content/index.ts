@@ -484,6 +484,7 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
           promptRepaired=(await GoogleFlowDOMDriver.ensurePrompt(payload.prompt)).repaired||promptRepaired;
           FlowV2Driver.assertFramesReady(payload);
           FlowV2Driver.assertReferencesReady(payload);
+          FlowV2Driver.assertAttachedReceipts(payload,attached);
           const finalEditor=GoogleFlowDOMDriver.findEditor();
           if(!finalEditor||!flowPromptMatches(GoogleFlowDOMDriver.editorText(finalEditor),payload.prompt))throw Error('FLOW_DRAFT_VERIFICATION_FAILED: prompt readback no longer matches after attachment verification.');
           draftInputsVerified=true;
@@ -650,7 +651,7 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
             inputRecheckError=String(error?.message||error);
           }
         }
-        if (elapsed > 90_000 && !hasPendingUi && submitIdle && tracked?.submissionAck === 'unconfirmed' && (tracked.submissionRetryCount||0)<1) {
+        if (elapsed > 30_000 && !hasPendingUi && submitIdle && tracked?.submissionAck === 'unconfirmed' && (tracked.submissionRetryCount||0)<1) {
           // The first click had no observable acknowledgement. Reconcile the
           // exact draft and repair only blank/lost inputs before one guarded
           // resend. Never do this after a tile or disabled-Generate ack, since
@@ -971,7 +972,6 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
             const thread = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
             if (thread && thread !== 'new' && thread !== originalThread) return true;
             if (promptOccurrences() > baselinePromptCount) return true;
-            if (prompt.trim() && !readEditor().trim()) return true;
             return Array.from(composerRoot().querySelectorAll<HTMLElement>('button, [role="button"], input[type="submit"]')).some(control => {
               const label = [control.getAttribute('aria-label'), control.getAttribute('title'), control.getAttribute('data-testid'), control.innerText].filter(Boolean).join(' ');
               return /stop|cancel|hủy|đang tạo|generating/i.test(label);
@@ -979,18 +979,19 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
           };
           const waitForAcceptance = async () => {
             const deadline = Date.now() + 25_000;
-            let referencesMissingSince = 0;
             while (Date.now() < deadline) {
               if (accepted()) return 'accepted' as const;
               const livePrompt = readEditor();
-              if (livePrompt !== prompt) return livePrompt.trim() ? 'ambiguous' as const : 'accepted' as const;
-              if (refs.length && !attachedRefs()) {
-                if (!referencesMissingSince) referencesMissingSince = Date.now();
-                if (Date.now() - referencesMissingSince >= 5000) return 'ambiguous' as const;
-              } else referencesMissingSince = 0;
+              // A blank composer can mean Muse accepted the request or that its
+              // UI lost the draft. Wait for an independent thread/task signal
+              // before treating it as submitted or attempting a repair.
+              if (livePrompt !== prompt && livePrompt.trim()) return 'ambiguous' as const;
               await new Promise(r => setTimeout(r, 200));
             }
-            return accepted() ? 'accepted' as const : 'unchanged' as const;
+            if (accepted()) return 'accepted' as const;
+            const livePrompt = readEditor();
+            if (livePrompt.trim() && livePrompt !== prompt) return 'ambiguous' as const;
+            return 'unchanged' as const;
           };
           const sendCurrentDraft = async () => {
             const sendBtn = await waitForMuseSendControl(museEditor);
@@ -1004,11 +1005,19 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
             throw Error('MUSE_SUBMISSION_UNCERTAIN: Muse changed or consumed composer inputs without exposing a reliable task signal; refusing to resend and risk a duplicate.');
           }
           if (sendState === 'unchanged') {
-            // Retry once only while the exact prompt, references and send control
-            // are still present. If Muse consumed an input, reconcile instead of
-            // creating a possible duplicate generation.
-            if (readEditor() !== prompt) throw Error('MUSE_SUBMISSION_UNCERTAIN: prompt changed after the first send; refusing a duplicate submission.');
-            if (!attachedRefs()) throw Error('MUSE_SUBMISSION_UNCERTAIN: reference media changed after the first send; refusing a duplicate submission.');
+            // No thread/task signal was observed after the first click. Restore
+            // only missing inputs in the still-idle composer, then resend once.
+            // Never overwrite a different prompt or resend after an ack.
+            if (accepted()) throw Error('MUSE_SUBMISSION_UNCERTAIN: Muse accepted the first request during recheck.');
+            const livePrompt = readEditor();
+            if (livePrompt.trim() && livePrompt !== prompt) throw Error('MUSE_SUBMISSION_UNCERTAIN: prompt changed after the first send; refusing a duplicate submission.');
+            if (!livePrompt.trim()) {
+              writePrompt();
+              await new Promise(r => setTimeout(r, 150));
+            }
+            await ensureReferenceMedia(false);
+            if (readEditor() !== prompt || !await waitForAttachedRefs(5000)) throw Error('MUSE_INPUT_REPAIR_FAILED: prompt or reference image was not restored.');
+            if (accepted()) throw Error('MUSE_SUBMISSION_UNCERTAIN: Muse accepted the first request during input repair.');
             const retryControl = await waitForMuseSendControl(museEditor);
             if (!retryControl.isConnected || isMuseSendControlDisabled(retryControl)) throw Error('MUSE_SUBMISSION_UNCERTAIN: send control is no longer ready after first submit.');
             sendState = await sendCurrentDraft();

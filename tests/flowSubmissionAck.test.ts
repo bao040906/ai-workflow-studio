@@ -14,7 +14,10 @@ it('does not accept old media as submission acknowledgement or automatically ret
  const tracker={prompt:'my prompt',mediaType:'Image',baselineTiles:new Set(document.querySelectorAll('flow-grid-tile-container'))};
  const click=vi.spyOn(document.querySelector('button')!,'click').mockImplementation(()=>{});
  const wait=FlowV2Driver.wait.bind(FlowV2Driver);vi.spyOn(FlowV2Driver,'wait').mockImplementation((read,description)=>wait(read,description,110));
- await expect(GoogleFlowDOMDriver.submitAndConfirm(document.querySelector('button')!,tracker)).rejects.toThrow('submission acknowledgement');expect(click).toHaveBeenCalledTimes(1);
+ await expect(GoogleFlowDOMDriver.submitAndConfirm(document.querySelector('button')!,tracker)).resolves.toBeUndefined();
+ expect((tracker as any).submissionAck).toBe('unconfirmed');
+ expect((tracker as any).tile).toBeUndefined();
+ expect(click).toHaveBeenCalledTimes(1);
 });
 it('keeps a trusted submission in polling when Flow delays its result tile',async()=>{
  document.body.innerHTML='<flow-base-prompt-box><button aria-label="Bắt đầu tạo">arrow_forward</button></flow-base-prompt-box>';

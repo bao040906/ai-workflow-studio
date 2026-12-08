@@ -4,14 +4,22 @@ import {FlowV2Driver} from '../src/providers/flow/flowV2Driver';
 import {attachFlowFileInPage, type FlowWireImage} from '../src/providers/flow/mediaTransport';
 const file:FlowWireImage={id:'first',name:'ai-studio-start.png',mimeType:'image/png',base64:btoa('png-test-bytes')};
 let received:File[]=[];
+function addImageFilter(overlay:HTMLElement){
+ const group=document.createElement('div');group.setAttribute('role','tablist');
+ const all=document.createElement('button');all.setAttribute('role','tab');all.setAttribute('aria-selected','true');all.innerHTML='<mat-icon aria-hidden="true">dashboard</mat-icon><span class="mdc-list-item__primary-text">Tất cả</span>';
+ const image=document.createElement('button');image.setAttribute('role','tab');image.setAttribute('aria-selected','false');image.innerHTML='<mat-icon aria-hidden="true">image</mat-icon><span class="mdc-list-item__primary-text">Hình ảnh</span>';
+ image.onclick=()=>{all.setAttribute('aria-selected','false');image.setAttribute('aria-selected','true');};
+ group.append(all,image);overlay.prepend(group);
+ return image;
+}
 function picker(slot:string){
- const overlay=document.createElement('section');overlay.className='picker';overlay.innerHTML='<input aria-label="Search assets"><div role="listbox"></div><button>Upload media</button><button>Add to prompt</button>';
+ const overlay=document.createElement('section');overlay.className='picker';overlay.innerHTML='<input aria-label="Search assets"><div role="listbox"></div><button>Upload media</button><button>Add to prompt</button>';addImageFilter(overlay);
  document.body.append(overlay);
- overlay.querySelectorAll('button')[0].onclick=()=>{
+ [...overlay.querySelectorAll('button')].find(b=>b.textContent==='Upload media')!.onclick=()=>{
   const input=document.createElement('input');input.type='file';
   input.onchange=()=>{received.push(input.files![0]);const b=document.createElement('button');b.setAttribute('role','option');b.textContent=input.files![0].name;overlay.querySelector('[role=listbox]')!.append(b);};input.click();
  };
- overlay.querySelectorAll('button')[1].onclick=()=>{
+ [...overlay.querySelectorAll('button')].find(b=>b.textContent==='Add to prompt')!.onclick=()=>{
   const chip=document.createElement('flow-image-ingredient-chip');const img=document.createElement('img');img.src='https://flow.google.com/asb/uploaded-'+slot;
   Object.defineProperty(img,'complete',{value:true});Object.defineProperty(img,'naturalWidth',{value:320});chip.append(img);
   const container=slot==='reference'?document.querySelector('flow-ingredient-bar')!:document.querySelectorAll('.frame-trigger')[slot==='first'?0:1];container.append(chip);container.querySelector('.empty-chip')?.remove();overlay.remove();
@@ -39,6 +47,15 @@ it('first and last frames use separate slots and receive actual File bytes via d
  expect(document.querySelectorAll('.frame-trigger img')).toHaveLength(2);
  expect(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'click')).toEqual(before);
 });
+it('uploads through the current Flow sidebar button whose icon text precedes its label',async()=>{
+ document.body.innerHTML='<button><mat-icon>upload</mat-icon><span class="sidebar-footer-btn-text">Tải nội dung nghe nhìn lên</span></button>';
+ const button=document.querySelector('button')!;
+ button.onclick=()=>{const input=document.createElement('input');input.type='file';
+  input.onchange=()=>received.push(input.files![0]);input.click();};
+ const receipt=await attachFlowFileInPage(file);
+ expect(receipt.name).toBe(file.name);
+ expect(received.map(item=>item.name)).toEqual([file.name]);
+});
 it('refuses video submission when a frame disappears or Flow marks it invalid after attachment',async()=>{
  const request={frames:{firstFrame:file,lastFrame:{...file,id:'last'}}};
  await FlowV2Driver.prepare({mediaType:'Video',model:'current-video',ratio:'16:9',duration:'default',...request},attachFlowFileInPage);
@@ -56,7 +73,7 @@ it('never overwrites an occupied user draft',async()=>{
  const chip=document.createElement('flow-image-ingredient-chip');chip.append(document.createElement('img'));document.querySelector('flow-ingredient-bar')!.append(chip);
  await expect(FlowV2Driver.prepare({mediaType:'Video'},attachFlowFileInPage)).rejects.toThrow('FLOW_DRAFT_NOT_EMPTY');expect(received).toHaveLength(0);
 });
-it('resumes the same Flow draft without attaching a duplicate reference',async()=>{
+it('blocks a matching old draft whose reference identity is unknown',async()=>{
  const prompt='Create a macro nail image';
  document.querySelector('[contenteditable=true]')!.textContent=prompt;
  const chip=document.createElement('flow-image-ingredient-chip');
@@ -64,20 +81,65 @@ it('resumes the same Flow draft without attaching a duplicate reference',async()
  Object.defineProperty(image,'complete',{value:true});
  Object.defineProperty(image,'naturalWidth',{value:320});
  chip.append(image);document.querySelector('flow-ingredient-bar')!.append(chip);
- const attached=await FlowV2Driver.prepare({mediaType:'Image',model:'current-image',ratio:'9:16',prompt,refMedia:[file]},attachFlowFileInPage);
- expect(attached).toHaveLength(0);
+ await expect(FlowV2Driver.prepare({mediaType:'Image',model:'current-image',ratio:'9:16',prompt,refMedia:[file]},attachFlowFileInPage)).rejects.toThrow('FLOW_DRAFT_NOT_EMPTY');
  expect(FlowV2Driver.images()).toHaveLength(1);
  expect(received).toHaveLength(0);
  await expect(FlowV2Driver.prepare({mediaType:'Image',prompt:'A different task',refMedia:[file]},attachFlowFileInPage)).rejects.toThrow('FLOW_DRAFT_NOT_EMPTY');
 });
-it('unsupported named model fails before uploading',async()=>{
- await expect(FlowV2Driver.prepare({mediaType:'Image',model:'unverified-model',refMedia:[file]},attachFlowFileInPage)).rejects.toThrow('CAPABILITY_UNAVAILABLE');expect(received).toHaveLength(0);
+it('blocks Generate if the current-run reference chip is replaced after upload',async()=>{
+ const request={mediaType:'Image',model:'current-image',ratio:'9:16',refMedia:[file]};
+ const attached=await FlowV2Driver.prepare(request,attachFlowFileInPage);
+ FlowV2Driver.assertAttachedReceipts(request,attached);
+ FlowV2Driver.images()[0].src='https://flow.google.com/asb/a-different-image';
+ expect(()=>FlowV2Driver.assertAttachedReceipts(request,attached)).toThrow('FLOW_INPUT_IDENTITY_UNVERIFIED');
+});
+it('refuses a library option when Flow attaches a different image thumbnail',async()=>{
+ const upload=async()=>{const option=document.createElement('button');option.setAttribute('role','option');option.innerHTML=`<img src="https://flow.google.com/asb/expected=s512-rw"><span class="asset-title">${file.name}</span>`;
+  option.onclick=()=>{const chip=document.createElement('flow-image-ingredient-chip');const img=document.createElement('img');img.src='https://flow.google.com/asb/wrong-image';Object.defineProperty(img,'complete',{value:true});Object.defineProperty(img,'naturalWidth',{value:512});chip.append(img);document.querySelector('flow-ingredient-bar')!.append(chip);document.querySelector('.picker')?.remove();};
+  document.querySelector('[role=listbox]')!.append(option);return {name:file.name};};
+ await expect(FlowV2Driver.attach(file,'reference',upload)).rejects.toThrow('FLOW_INPUT_IDENTITY_UNVERIFIED');
+});
+it('selects a reused library image only after its pixels match the uploaded file',async()=>{
+ const reused='ai-studio-first-old-reference.png';
+ const decoy='ai-studio-first-other-reference.png';
+ vi.spyOn(FlowV2Driver,'waitAtInterval').mockRejectedValueOnce(Error('FLOW_UPLOAD_ACCEPTED_ASSET_NOT_INDEXED'));
+ vi.spyOn(FlowV2Driver,'matchesUploadedImage').mockImplementation(async(_image,option)=>
+   option.querySelector('.asset-title')?.textContent===reused);
+ const upload=async()=>{
+  const list=document.querySelector('[role=listbox]')!;
+  for(const name of [decoy,reused]){
+   const option=document.createElement('button');option.setAttribute('role','option');
+   option.innerHTML=`<img src="https://flow.google.com/asb/${name}"><span class="asset-title">${name}</span>`;
+   option.onclick=()=>{const chip=document.createElement('flow-image-ingredient-chip');const img=document.createElement('img');
+    img.src=`https://flow.google.com/asb/${name}`;Object.defineProperty(img,'complete',{value:true});
+    Object.defineProperty(img,'naturalWidth',{value:512});chip.append(img);
+    document.querySelector('flow-ingredient-bar')!.append(chip);document.querySelector('.picker')?.remove();};
+   list.append(option);
+  }
+  return {name:file.name};
+ };
+ const result=await FlowV2Driver.attach(file,'reference',upload);
+ expect(result.name).toBe(reused);
+ expect(FlowV2Driver.matchesUploadedImage).toHaveBeenCalledTimes(2);
+});
+it('unknown named model falls back to current Flow model and still uploads its image',async()=>{
+ const attached=await FlowV2Driver.prepare({mediaType:'Image',model:'unverified-model',refMedia:[file]},attachFlowFileInPage);
+ expect(attached).toHaveLength(1);expect(received).toHaveLength(1);
+ expect(FlowV2Driver.lastConfigurationWarnings.join(' ')).toContain('FLOW_MODEL_UNAVAILABLE');
 });
 it('opens the observed Vietnamese empty CDK asset picker without any listbox',async()=>{
  const trigger=FlowV2Driver.button(['Add to prompt'],FlowV2Driver.composer());
  trigger.onclick=()=>{trigger.setAttribute('aria-expanded','true');const overlay=document.createElement('div');overlay.className='cdk-overlay-pane';overlay.innerHTML='<button><span class="upload-text">Tải nội dung nghe nhìn lên</span></button><input aria-label="Tìm kiếm thành phần" placeholder="Tìm kiếm thành phần"><p>Không tìm thấy thành phần nào.</p>';document.body.append(overlay);};
  await FlowV2Driver.openPicker('reference');expect(document.querySelector('[role=listbox]')).toBeNull();expect(FlowV2Driver.assetSearch()).toBeTruthy();
  const click=vi.spyOn(trigger,'click');await FlowV2Driver.openPicker('reference');expect(click).not.toHaveBeenCalled();
+});
+it('selects Flow image tab using its visible title while ignoring Material icon text',async()=>{
+ const overlay=document.createElement('div');overlay.className='cdk-overlay-pane';overlay.innerHTML='<input aria-label="Tìm kiếm thành phần">';
+ const imageTab=addImageFilter(overlay);document.body.append(overlay);
+ expect(imageTab.textContent?.trim()).toBe('imageHình ảnh');
+ expect(imageTab.getAttribute('aria-selected')).toBe('false');
+ await FlowV2Driver.selectImageAssetFilter();
+ expect(imageTab.getAttribute('aria-selected')).toBe('true');
 });
 it('accepts immediate attachment on option selection without an Add confirmation',async()=>{
  const upload=async()=>{const overlay=document.querySelector('.picker')!;const option=document.createElement('button');option.setAttribute('role','option');option.textContent=file.name;option.onclick=()=>{const chip=document.createElement('flow-image-ingredient-chip');const img=document.createElement('img');Object.defineProperty(img,'complete',{value:true});Object.defineProperty(img,'naturalWidth',{value:1206});chip.append(img);document.querySelector('flow-ingredient-bar')!.append(chip);overlay.remove();};overlay.querySelector('[role=listbox]')!.append(option);};
@@ -100,6 +162,51 @@ it('reads exact asset-title and image subtype from the observed real Flow markup
  await FlowV2Driver.attach(file,'reference',upload);expect(clicked).toBe(true);
 });
 
+it('uploads a public image URL before searching its generated filename',async()=>{
+ const remote:FlowWireImage={id:'workflow-ref-0',name:'ai-studio-workflow-ref-0-reference.jpg',url:'https://dragonnail.com/cdn/shop/files/reference.jpg',mimeType:'image/jpeg'};
+ const upload=vi.fn(async(image:FlowWireImage)=>{
+  expect(image.url).toBe(remote.url);
+  expect((document.querySelector('input[aria-label="Search assets"]') as HTMLInputElement).value).toBe('');
+  const option=document.createElement('button');option.type='button';option.setAttribute('role','option');option.className='asset-item';
+  option.innerHTML=`<flow-add-menu-asset-item><div class="asset-thumbnail"><img class="asset-thumbnail-image"></div><div class="asset-text"><span class="asset-title">${remote.name}</span></div></flow-add-menu-asset-item>`;
+  option.onclick=()=>{const chip=document.createElement('flow-image-ingredient-chip');const img=document.createElement('img');Object.defineProperty(img,'complete',{value:true});Object.defineProperty(img,'naturalWidth',{value:512});chip.append(img);document.querySelector('flow-ingredient-bar')!.append(chip);document.querySelector('.picker')?.remove();};
+  document.querySelector('[role=listbox]')!.append(option);
+  return {name:remote.name};
+ });
+ const result=await FlowV2Driver.attach(remote,'reference',upload);
+ expect(upload).toHaveBeenCalledOnce();
+ expect(result.name).toBe(remote.name);
+ expect(FlowV2Driver.images()).toHaveLength(1);
+});
+
+it('keeps polling the newly uploaded image when Chrome returns no upload receipt',async()=>{
+ const remote:FlowWireImage={id:'workflow-ref-0',name:'ai-studio-workflow-ref-0-reference.jpg',url:'https://dragonnail.com/cdn/shop/files/reference.jpg',mimeType:'image/jpeg'};
+ const waitForIndexedUpload=vi.spyOn(FlowV2Driver,'waitAtInterval');
+ let queryAtSelection='';
+ const upload=vi.fn(async()=>{
+  expect((document.querySelector('input[aria-label="Search assets"]') as HTMLInputElement).value).toBe('');
+  const option=document.createElement('button');option.type='button';option.setAttribute('role','option');
+  option.innerHTML=`<span class="asset-title">${remote.name}</span><span class="type-subtitle">Hình ảnh</span>`;
+  option.onclick=()=>{queryAtSelection=(document.querySelector('input[aria-label="Search assets"]') as HTMLInputElement).value;const chip=document.createElement('flow-image-ingredient-chip');const img=document.createElement('img');Object.defineProperty(img,'complete',{value:true});Object.defineProperty(img,'naturalWidth',{value:512});chip.append(img);document.querySelector('flow-ingredient-bar')!.append(chip);document.querySelector('.picker')?.remove();};
+  document.querySelector('[role=listbox]')!.append(option);
+  return null;
+ });
+ const result=await FlowV2Driver.attach(remote,'reference',upload);
+ expect(upload).toHaveBeenCalledOnce();
+ expect(waitForIndexedUpload).toHaveBeenCalledOnce();
+ expect(queryAtSelection).toBe(remote.name);
+ expect(result.name).toBe(remote.name);
+ expect(FlowV2Driver.images()).toHaveLength(1);
+});
+
+it('never searches for a generated filename when the image URL and bytes were lost',async()=>{
+ const nameOnly:FlowWireImage={id:'workflow-ref-0',name:'ai-studio-workflow-ref-0-random-reference.jpg',mimeType:'image/jpeg'};
+ const upload=vi.fn();
+ await expect(FlowV2Driver.attach(nameOnly,'reference',upload)).rejects.toThrow('FLOW_REFERENCE_BYTES_MISSING');
+ expect(upload).not.toHaveBeenCalled();
+ expect(document.querySelector('.picker')).toBeNull();
+});
+
 it('resolves exact Flow library tile name across =s512-rw thumbnail suffixes and multiple project images without calling fetch/upload',async()=>{
  const grid=document.createElement('div');
  grid.innerHTML=`
@@ -120,6 +227,7 @@ it('resolves exact Flow library tile name across =s512-rw thumbnail suffixes and
   trigger.setAttribute('aria-expanded','true');
   const overlay=document.createElement('section');overlay.className='picker';
   overlay.innerHTML='<input aria-label="Search assets"><div role="listbox"></div>';
+  addImageFilter(overlay);
   for(const title of ['First Nail Design','Finished Nail Target','Third Nail Design']){
    const opt=document.createElement('button');opt.setAttribute('role','option');
    opt.innerHTML=`<div class="asset-text"><span class="asset-title">${title}</span><span class="type-subtitle">Hình ảnh</span></div>`;
@@ -149,8 +257,15 @@ it('resolves exact Flow library tile name across =s512-rw thumbnail suffixes and
 
 it('reuploads a readable /asb/ image when the asset is absent from the current project library',async()=>{
  const name='ai-studio-missing-test.png';
+ const video=document.createElement('flow-grid-tile-container');
+ video.setAttribute('aria-label','Earlier video with the same poster');
+ video.innerHTML='<flow-video-tile><img src="https://flow.google.com/asb/nonexistent-999=s512-rw"></flow-video-tile>';
+ document.body.append(video);
+ expect(FlowV2Driver.findFlowLibraryName('https://flow.google.com/asb/nonexistent-999=s512-rw')).toBe('');
  const uploadSpy=vi.fn(async(image:FlowWireImage)=>{
   expect(image.url).toContain('/asb/nonexistent-999');
+  expect(document.querySelector('[role="tab"][aria-selected="true"] .mdc-list-item__primary-text')?.textContent).toBe('Hình ảnh');
+  expect((document.querySelector('input[aria-label="Search assets"]') as HTMLInputElement).value).toBe('');
   const option=document.createElement('button');option.setAttribute('role','option');
   option.innerHTML=`<span class="asset-title">${name}</span><span class="type-subtitle">Hình ảnh</span>`;
   option.onclick=()=>{const chip=document.createElement('flow-image-ingredient-chip');const img=document.createElement('img');Object.defineProperty(img,'complete',{value:true});Object.defineProperty(img,'naturalWidth',{value:512});chip.append(img);document.querySelector('flow-ingredient-bar')!.append(chip);document.querySelector('.picker')?.remove();};

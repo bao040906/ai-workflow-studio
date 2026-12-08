@@ -48,7 +48,9 @@ it('activates on hosted Canvas origin, resists legacy /assets/bridge.js overwrit
             data: {
               source: 'AIWS_EXTENSION_RESPONSE',
               requestId: msg.requestId,
-              response: { success: true, state: 'completed', outputs: [{ id: 'out-1', url: 'https://flow.google.com/asb/done', mimeType: 'image/png' }] },
+              response: msg.action === 'FLOW_WEB_READ_IMAGE'
+                ? { success: true, dataUrl: 'data:image/png;base64,aW1hZ2U=' }
+                : { success: true, state: 'completed', outputs: [{ id: 'out-1', url: 'https://flow.google.com/asb/done', mimeType: 'image/png' }] },
             },
           })
         );
@@ -67,6 +69,11 @@ it('activates on hosted Canvas origin, resists legacy /assets/bridge.js overwrit
   expect(postedRequests[0].action).toBe('FLOW_WEB_POLL');
   expect(postedRequests[0].payload.tabId).toBe(17);
   expect(pollRes.state).toBe('completed');
+
+  const preview = await new FlowAdapter().getImageDataUrl('https://flow.google.com/asb/done');
+  expect(preview).toBe('data:image/png;base64,aW1hZ2U=');
+  expect(postedRequests[1].action).toBe('FLOW_WEB_READ_IMAGE');
+  expect(postedRequests[1].payload.url).toBe('https://flow.google.com/asb/done');
 });
 
 it('canvas-bridge-content retries once on sleeping service worker and reports invalidated context clearly', async () => {

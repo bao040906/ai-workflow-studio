@@ -1,4 +1,4 @@
-import { encodeFlowImage } from './flow/mediaTransport';
+import { isFlowAsbUrl, prepareFlowImageForTab, readFlowAsbImageInPage } from './flow/mediaTransport';
 import { BaseAdapter } from './baseAdapter';
 import { ProviderCapabilities, ProviderJobRequest, ProviderJobResult } from '../domain/models';
 
@@ -73,7 +73,7 @@ function classifyResponseStage(errorCode?: string, message?: string): FlowExecut
 }
 
 export class FlowAdapter extends BaseAdapter {
-  private async webBridge(action: 'FLOW_WEB_STATUS' | 'FLOW_WEB_SUBMIT' | 'FLOW_WEB_POLL', payload?: any): Promise<any> {
+  private async webBridge(action: 'FLOW_WEB_STATUS' | 'FLOW_WEB_SUBMIT' | 'FLOW_WEB_POLL' | 'FLOW_WEB_READ_IMAGE', payload?: any): Promise<any> {
     const query = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
     const id = query.get('aiwsExtensionId') || (typeof localStorage !== 'undefined' ? localStorage.getItem('aiws.extensionId') : null);
     if (query.get('aiwsExtensionId') && typeof localStorage !== 'undefined') localStorage.setItem('aiws.extensionId', id!);
@@ -83,7 +83,38 @@ export class FlowAdapter extends BaseAdapter {
     return chrome.runtime.sendMessage(id, { action, payload });
   }
 
+  async getImageDataUrl(url: string, tabId?: number): Promise<string> {
+    if (!isFlowAsbUrl(url)) throw Error('FLOW_OUTPUT_INVALID_IMAGE_URL');
+    if (typeof chrome === 'undefined' || !chrome.scripting?.executeScript) {
+      const reply = typeof chrome !== 'undefined' && chrome.tabs?.sendMessage
+        ? await (chrome.tabs.sendMessage as (target: number | string, message: any) => Promise<any>)(tabId || 'aiws-hosted-flow-tab', { action: 'READ_FLOW_IMAGE', payload: { url, tabId } })
+        : await this.webBridge('FLOW_WEB_READ_IMAGE', { url, tabId });
+      if (!reply?.success || typeof reply.dataUrl !== 'string') throw Error(reply?.error || 'FLOW_OUTPUT_READ_FAILED');
+      return reply.dataUrl;
+    }
+    const targetTabId = tabId || (await this.getStatus()).tabId;
+    if (!targetTabId) throw Error('FLOW_OUTPUT_TAB_NOT_FOUND');
+    const [read] = await chrome.scripting.executeScript({
+      target: { tabId: targetTabId }, world: 'MAIN', func: readFlowAsbImageInPage, args: [url],
+    });
+    if (!read?.result?.base64 || !/^image\/(png|jpeg|webp)$/.test(read.result.mimeType)) {
+      throw Error('FLOW_OUTPUT_READ_FAILED');
+    }
+    return `data:${read.result.mimeType};base64,${read.result.base64}`;
+  }
+
   private async finishDownload(result: any, handle: any) {
+    const image = result.outputs?.find((o: any) => o.mimeType?.startsWith('image/') && isFlowAsbUrl(o.url));
+    if (image) {
+      try {
+        const dataUrl = await this.getImageDataUrl(image.url, handle?.tabId);
+        result = { ...result, outputs: result.outputs.map((o: any) => o === image ? { ...o, url: dataUrl, originalUrl: image.url } : o) };
+      } catch (error: any) {
+        return { success: false, state: 'needs_reconciliation', errorCode: 'FLOW_OUTPUT_READ_FAILED',
+          error: `Flow created the image, but Canvas could not read its bytes from the Flow tab: ${error.message}`,
+          executionHandle: handle };
+      }
+    }
     if (result.downloadReceipt?.bytes > 0) return result;
     if (!handle?.autoDownload) return result;
     const video = result.outputs?.find((o: any) => o.mimeType?.startsWith('video/'));
@@ -400,7 +431,9 @@ export class FlowAdapter extends BaseAdapter {
               nodeId: request.options?.nodeId,
             };
             const wireRefs = await Promise.all(
-              (request.refMedia || []).map((r, idx) => encodeFlowImage(r, r.id || `ref-${idx}`, transportCtx))
+              (request.refMedia || []).map((r, idx) =>
+                prepareFlowImageForTab(r, r.id || `ref-${idx}`, transportCtx)
+              )
             );
             if (wireRefs.reduce((n, r) => n + (r.base64?.length || 0), 0) > 20 * 1024 * 1024) {
               throw Error('FLOW_REFERENCE_TOTAL_TOO_LARGE');
@@ -408,10 +441,10 @@ export class FlowAdapter extends BaseAdapter {
             const wireFrames = request.frames
               ? {
                   firstFrame: request.frames.firstFrame
-                    ? await encodeFlowImage(request.frames.firstFrame, 'first', transportCtx)
+                    ? await prepareFlowImageForTab(request.frames.firstFrame, 'first', transportCtx)
                     : undefined,
                   lastFrame: request.frames.lastFrame
-                    ? await encodeFlowImage(request.frames.lastFrame, 'last', transportCtx)
+                    ? await prepareFlowImageForTab(request.frames.lastFrame, 'last', transportCtx)
                     : undefined,
                 }
               : undefined;

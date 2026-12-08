@@ -1,5 +1,5 @@
 import { it, expect, vi } from 'vitest';
-import { canonicalizeFlowMediaUrl, encodeFlowImage, readFlowAsbImageInPage } from '../src/providers/flow/mediaTransport';
+import { canonicalizeFlowMediaUrl, encodeFlowImage, prepareFlowImageForTab, readFlowAsbImageInPage } from '../src/providers/flow/mediaTransport';
 
 it('reads an old Flow image from the Flow page for upload into the current project', async () => {
   vi.stubGlobal('location', { hostname: 'flow.google.com' });
@@ -147,9 +147,57 @@ it('uses credentials:omit only for external non-Flow URLs', async () => {
   }
 });
 
+it('keeps public image URLs intact until the Flow tab opens its upload picker', async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    const url = 'https://dragonnail.com/cdn/shop/files/reference.jpg?v=2';
+    const wire = await prepareFlowImageForTab({
+      id: 'workflow-ref-0',
+      name: 'reference.jpg',
+      url,
+      mimeType: 'image/jpeg',
+      base64: btoa('stale-or-duplicated-payload'),
+    });
+    expect(wire).toMatchObject({
+      id: 'workflow-ref-0',
+      name: 'reference.jpg',
+      mimeType: 'image/jpeg',
+      url,
+    });
+    expect(wire.base64).toBeUndefined();
+    expect(fetcher).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('prepares local data URL references with searchable upload names', async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    const value = { id: 'workflow-ref-0', url: `data:image/webp;base64,${btoa('local-image')}` };
+    const first = await prepareFlowImageForTab(value);
+    const second = await prepareFlowImageForTab(value);
+    expect(first.name).toMatch(/^ai-studio-workflow-ref-0-[\w-]+-reference\.webp$/);
+    expect(second.name).not.toBe(first.name);
+    expect(first.base64).toBe(btoa('local-image'));
+    expect(first.url).toBeUndefined();
+    expect(fetcher).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it('gives separate upload attempts unique names so old search results cannot match', async () => {
   const value = { id: 'same', blob: new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }) };
   expect((await encodeFlowImage(value)).name).not.toBe((await encodeFlowImage(value)).name);
+  const priorName = 'ai-studio-same-older-reference.png';
+  const repeated = { id: 'same', name: priorName, blob: value.blob };
+  const first = await encodeFlowImage(repeated);
+  const second = await encodeFlowImage(repeated);
+  expect(first.name).not.toBe(priorName);
+  expect(first.name).not.toBe(second.name);
 });
 
 it('decodes local data:image/jpeg and data:image/webp URLs without calling fetch()', async () => {

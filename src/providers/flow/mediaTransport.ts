@@ -66,7 +66,6 @@ function makeUploadFilename(id: string, rawName: string | undefined, mimeType: s
   const safeId = String(id || 'frame').replace(/[^a-z0-9_-]/gi, '_');
   const ext = mimeType === 'image/jpeg' ? 'jpg' : mimeType.split('/')[1] || 'png';
   const baseName = String(rawName || 'reference.' + ext).replace(/[^a-z0-9_.-]/gi, '_');
-  if (baseName.startsWith(`ai-studio-${safeId}-`)) return baseName;
   return `ai-studio-${safeId}-${crypto.randomUUID()}-${baseName}`;
 }
 
@@ -298,6 +297,47 @@ export async function encodeFlowImage(
   };
 }
 
+/**
+ * Keep URL-backed media small while passing it from the extension worker to the
+ * Flow tab. The worker fetches and validates the URL only when the Flow picker
+ * is open, immediately before attaching the actual File. Sending a generated
+ * filename/base64 pair through tab messaging caused Flow to search for a name
+ * even when the page had never received the image bytes.
+ */
+export async function prepareFlowImageForTab(
+  value: FlowReferenceInput,
+  id = 'frame',
+  ctx?: FlowTransportContext
+): Promise<FlowWireImage> {
+  const source =
+    typeof value === 'string'
+      ? { id, url: value }
+      : value instanceof Blob
+      ? undefined
+      : { ...value, id: value.id || id };
+
+  // Local reference nodes store the selected file as a data URL. Decode it
+  // before tab messaging so the upload has a unique, searchable filename even
+  // when the injected file-input callback returns no receipt.
+  if (source?.url && /^data:/i.test(source.url) && !source.blob) {
+    return encodeFlowImage(value, id, ctx);
+  }
+
+  if (source?.url && !source.blob) {
+    return {
+      id: source.id,
+      name: source.name || '',
+      mimeType: normalizeMime(source.mimeType) || 'image/png',
+      ...(source.existingName ? { existingName: source.existingName } : {}),
+      url: source.url,
+    };
+  }
+
+  // Blob-only references cannot cross Chrome tab messaging as a File. Convert
+  // them to validated bytes here; remote URLs stay deferred above.
+  return encodeFlowImage(value, id, ctx);
+}
+
 /** Read an existing Flow image from Flow's own page origin when it is absent from
  * the current project's library. The returned bytes are uploaded through the
  * ordinary file input; this does not call a private provider endpoint. */
@@ -336,10 +376,11 @@ export async function attachFlowFileInPage(file: FlowWireImage): Promise<{ name:
   const data = new DataTransfer();
   data.items.add(new File([bytes], file.name, { type: file.mimeType }));
   const label = (el: Element) =>
-    (el.querySelector('.upload-text')?.textContent || el.getAttribute('aria-label') || el.textContent || '')
+    (el.querySelector('.sidebar-footer-btn-text, .upload-text')?.textContent || el.getAttribute('aria-label') || el.textContent || '')
       .trim()
       .replace(/\s+/g, ' ');
   const upload = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+    !b.hidden && b.getAttribute('aria-hidden') !== 'true' &&
     /^(upload media|upload image|tải nội dung nghe nhìn lên)$/i.test(label(b))
   );
   if (!upload) throw Error('FLOW_UPLOAD_CONTROL_NOT_FOUND');

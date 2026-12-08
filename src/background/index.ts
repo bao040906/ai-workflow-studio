@@ -1,4 +1,4 @@
-import { attachFlowFileInPage, readFlowAsbImageInPage } from '../providers/flow/mediaTransport';
+import { attachFlowFileInPage, encodeFlowImage, isFlowAsbUrl, readFlowAsbImageInPage } from '../providers/flow/mediaTransport';
 import {activateFlowGenerate} from '../providers/flow/activateGenerate';
 import {activateNativeFlowGenerate,nativeFlowProjectUrl} from '../providers/flow/nativeGenerate';
 import {exportFlowVideoInPage,observeFlowExport} from '../providers/flow/exportVideo';
@@ -34,6 +34,7 @@ chrome.runtime.onMessageExternal.addListener((message,sender,sendResponse)=>{
   const task=action==='FLOW_WEB_STATUS'?webFlowAdapter.getStatus(message.payload)
     :action==='FLOW_WEB_SUBMIT'?webFlowAdapter.submit(message.payload)
     :action==='FLOW_WEB_POLL'?webFlowAdapter.getJobStatus(message.payload)
+    :action==='FLOW_WEB_READ_IMAGE'?webFlowAdapter.getImageDataUrl(message.payload?.url, message.payload?.tabId).then(dataUrl=>({success:true,dataUrl}))
     :action==='MUSE_WEB_STATUS'?webMuseAdapter.getStatus(message.payload)
     :action==='MUSE_WEB_SUBMIT'?webMuseAdapter.submit(message.payload)
     :action==='MUSE_WEB_POLL'?webMuseAdapter.getJobStatus(message.payload)
@@ -152,9 +153,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (!sender.tab?.id || !sender.url?.startsWith('https://flow.google.com/')) {
         sendResponse({success:false,error:'FLOW_UPLOAD_INVALID_SENDER'}); return false;
       }
-      chrome.scripting.executeScript({target:{tabId:sender.tab.id},world:'MAIN',func:attachFlowFileInPage,args:[payload.file]})
-        .then(results=>sendResponse({success:true,result:results[0]?.result}))
-        .catch(error=>sendResponse({success:false,error:error.message}));
+      (async()=>{
+        let file=payload?.file;
+        // Hosted Canvas can send an image URL without bytes. Normalize that URL
+        // in the extension worker (which has host permissions), then pass the
+        // resulting bytes through Flow's normal upload control. /asb/ assets
+        // remain read from the authenticated Flow page by FLOW_READ_ASB_IMAGE.
+        if(!file?.base64 && typeof file?.url==='string' && !isFlowAsbUrl(file.url)) {
+          file=await encodeFlowImage(file);
+        }
+        const results=await chrome.scripting.executeScript({target:{tabId:sender.tab!.id!},world:'MAIN',func:attachFlowFileInPage,args:[file]});
+        // Chrome may report a successful page-world file-input dispatch without
+        // forwarding its return value. Preserve the filename generated during
+        // normalization so the Flow picker can find the uploaded image.
+        sendResponse({success:true,result:results[0]?.result || {name:file.name}});
+      })().catch(error=>sendResponse({success:false,error:error?.message||String(error)}));
       return true;
     }
     case 'PING':
@@ -308,6 +321,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       }
       if (bridgeAction === 'FLOW_WEB_POLL') {
         webFlowAdapter.getJobStatus(payload.payload).then(sendResponse).catch((err: any) => sendResponse({ success: false, state: 'needs_reconciliation', errorCode: 'FLOW_BRIDGE_POLL_FAILED', stage: 'bridge', error: err.message }));
+        return true;
+      }
+      if (bridgeAction === 'FLOW_WEB_READ_IMAGE') {
+        webFlowAdapter.getImageDataUrl(payload.payload?.url, payload.payload?.tabId)
+          .then(dataUrl => sendResponse({ success: true, dataUrl }))
+          .catch((err: any) => sendResponse({ success: false, errorCode: 'FLOW_OUTPUT_READ_FAILED', error: err.message }));
         return true;
       }
       if (bridgeAction === 'MUSE_WEB_STATUS') {
