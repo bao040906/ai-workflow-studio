@@ -3,6 +3,7 @@ import { providerRegistry } from '../providers/registry';
 import { db } from '../storage/db';
 import { getSettings } from '../storage/chromeStorage';
 import {downloadVerifiedVideo} from '../providers/flow/videoDownload';
+import { videoSaveTarget, saveNodeVideo } from './videoSaving';
 
 /** Preserve image bytes and URL aliases when a media node feeds a provider node. */
 export function toWorkflowReference(value: any, index: number) {
@@ -234,6 +235,8 @@ export class WorkflowEngine {
     ctx: ExecutionContext
   ): Promise<any> {
     const cfg = data.config || {};
+    const saveTarget = ['flow_generate', 'muse'].includes(data.type)
+      ? await videoSaveTarget(cfg, cfg.mediaType || (data.type === 'muse' ? 'Video' : 'Image')) : null;
     if(['flow_generate','chatgpt','grok','gemini'].includes(data.type)&&Array.isArray(inputs.prompt)){
       const results=[];for(const prompt of inputs.prompt)results.push(await this.executeNode(data,{...inputs,prompt},ctx));return results;
     }
@@ -286,9 +289,8 @@ export class WorkflowEngine {
           quantity: cfg.quantity || 1,
           options: {
             thinkingLevel: cfg.thinkingLevel,
-            // Older saved video nodes had no autoDownload field. Enable video
-            // retrieval by default for those nodes while honoring an explicit opt-out.
-            autoDownload: cfg.mediaType === 'Video' && cfg.autoDownload !== false,
+            // Retrieval for Canvas never requires saving a file.
+            autoDownload: false,
             nodeId: cfg.nodeId,
             projectId: cfg.projectId || ctx.flowProjectId,
             tabId: typeof cfg.tabId === 'number' ? cfg.tabId : ctx.flowTabId,
@@ -404,6 +406,7 @@ export class WorkflowEngine {
             `FLOW_INVALID_OUTPUT: expected image/* or video/* output, got mime=${firstOutput?.mimeType || 'unknown'}`
           );
         }
+        await saveNodeVideo(saveTarget, firstOutput.url, `Flow_${cfg.nodeId || 'video'}_${Date.now()}`);
         return firstOutput.url;
       }
 
@@ -513,6 +516,7 @@ export class WorkflowEngine {
           const codePrefix = res.errorCode ? `${res.errorCode}: ` : '';
           throw new Error(`[${res.stage || 'poll'}] ${codePrefix}${detail}`);
         }
+        await saveNodeVideo(saveTarget, res.outputs[0].url, `Muse_${cfg.nodeId || 'video'}_${Date.now()}`);
         return res.outputs[0].url;
       }
 

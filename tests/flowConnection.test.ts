@@ -569,7 +569,7 @@ it('reuses completed upstream node output when running a single downstream node'
   await WorkflowEngine.execute(wf,undefined,{onlyNodeId:'vid1',reuseCompletedUpstream:true});
   expect(submitSpy).toHaveBeenCalledTimes(1);
   expect(submitSpy.mock.calls[0][0].mediaType).toBe('Video');
-  expect(submitSpy.mock.calls[0][0].options.autoDownload).toBe(true);
+  expect(submitSpy.mock.calls[0][0].options.autoDownload).toBe(false);
  }finally{submitSpy.mockRestore();}
 });
 

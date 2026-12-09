@@ -4,6 +4,7 @@ import {activateNativeFlowGenerate,nativeFlowProjectUrl} from '../providers/flow
 import {exportFlowVideoInPage,observeFlowExport,readFlowExportVideoInPage} from '../providers/flow/exportVideo';
 import {activateProviderTab} from '../providers/activateProviderTab';
 import {isFlowExportToken} from '../providers/flow/exportToken';
+import {readFlowVideoPreviewInPage} from '../providers/flow/videoPreview';
 /**
  * Chrome Extension Manifest V3 Background Service Worker
  * Coordinates background queues, watchdog reconciliation, tab communications, and MCP sync.
@@ -104,6 +105,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if(!sender.tab?.id||!provider){sendResponse({success:false,error:'PROVIDER_ACTIVATION_INVALID_SENDER'});return false;}
       activateProviderTab(sender.tab.id,provider,payload?.projectId)
         .then(()=>sendResponse({success:true})).catch(error=>sendResponse({success:false,error:error.message}));
+      return true;
+    }
+    case 'FLOW_READ_VIDEO_PREVIEW': {
+      if (!sender.tab?.id || !sender.url?.startsWith('https://flow.google.com/') || !isFlowExportToken(payload?.token)) {
+        sendResponse({success:false,error:'FLOW_VIDEO_PREVIEW_INVALID_SENDER'}); return false;
+      }
+      chrome.scripting.executeScript({target:{tabId:sender.tab.id},world:'MAIN',func:readFlowVideoPreviewInPage,args:[payload.token]})
+        .then(results => sendResponse({success:true, ...results[0]?.result}))
+        .catch(error => sendResponse({success:false,error:error.message}));
       return true;
     }
     case 'FLOW_EXPORT_VIDEO': {
