@@ -4,7 +4,8 @@ import {isFlowExportToken} from './exportToken';
 export function nativeFlowProjectUrl(senderUrl:string,projectId:string){
  if(new URL(senderUrl).origin!=='https://flow.google.com'||!/^[\w-]+$/.test(projectId))throw Error('FLOW_NATIVE_INVALID_TARGET');
  // sender.url can describe the document before a Flow SPA project transition.
- return 'https://flow.google.com/project/'+projectId;
+ const accountPrefix=new URL(senderUrl).pathname.match(/^\/u\/\d+(?=\/)/)?.[0]||'';
+ return 'https://flow.google.com'+accountPrefix+'/project/'+projectId;
 }
 export function shouldRescueFlowSubmit(state:{promptPresent:boolean;submitReady:boolean;generationVisible:boolean;hasForm:boolean}){
  return state.promptPresent&&state.submitReady&&!state.generationVisible;
@@ -13,7 +14,7 @@ export async function activateNativeFlowGenerate(tabId:number,expectedUrl:string
  if(!/^\d{3,4}p$/.test(exportQuality))throw Error('FLOW_EXPORT_INVALID_QUALITY');
  if(exportToken!==undefined&&!isFlowExportToken(exportToken))throw Error('FLOW_NATIVE_INVALID_EXPORT_TOKEN');
  const expected=new URL(expectedUrl);
- if(expected.origin!=='https://flow.google.com'||!/^\/project\/[\w-]+$/.test(expected.pathname))throw Error('FLOW_NATIVE_INVALID_TARGET');
+ if(expected.origin!=='https://flow.google.com'||!/^\/(?:u\/\d+\/)?project\/[\w-]+\/?$/.test(expected.pathname))throw Error('FLOW_NATIVE_INVALID_TARGET');
  if(!await chrome.permissions.contains({permissions:['debugger']}))throw Error('FLOW_NATIVE_PERMISSION_REQUIRED');
  const tab=await chrome.tabs.get(tabId);
  if(!tab.url||new URL(tab.url).origin!==expected.origin||new URL(tab.url).pathname!==expected.pathname)throw Error('FLOW_PROJECT_CHANGED: before attach; expected '+expected.pathname+'; tab '+(tab.url?new URL(tab.url).pathname:'unavailable'));

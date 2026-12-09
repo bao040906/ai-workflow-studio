@@ -1,7 +1,17 @@
 import {it,expect,vi,afterEach} from 'vitest';
 import {activateProviderTab} from '../src/providers/activateProviderTab';
 import {isFlowExportToken} from '../src/providers/flow/exportToken';
+import {nativeFlowProjectUrl} from '../src/providers/flow/nativeGenerate';
 afterEach(()=>vi.unstubAllGlobals());
+it('preserves the account route when activating a Flow project',async()=>{
+ const url='https://flow.google.com/u/1/project/new';
+ const update=vi.fn();
+ vi.stubGlobal('chrome',{tabs:{get:vi.fn().mockResolvedValue({url,active:true,status:'complete'}),update},scripting:{executeScript:vi.fn().mockResolvedValue([{result:{visible:true,ready:true}}])}});
+ await activateProviderTab(17,'flow','new');
+ expect(update).toHaveBeenCalledWith(17,{active:true});
+ expect(nativeFlowProjectUrl('https://flow.google.com/u/1/project/old','new')).toBe(url);
+ await expect(activateProviderTab(17,'flow','other')).rejects.toThrow('PROVIDER_TAB_CHANGED');
+});
 it('activates the exact provider tab and window before accepting visibility',async()=>{
  const update=vi.fn().mockResolvedValue({}),focus=vi.fn().mockResolvedValue({});
  const inspect=vi.fn().mockResolvedValue([{result:{visible:true,ready:true}}]);

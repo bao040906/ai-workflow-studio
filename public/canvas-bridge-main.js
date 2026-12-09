@@ -1,5 +1,5 @@
 (() => {
-  const BRIDGE_VERSION = "1.6.106";
+  const BRIDGE_VERSION = "1.6.107";
   const allowedOrigins = [
     "https://ai-workflow-studio-canvas.ngocjbaor-1619.chatgpt.site",
     "http://127.0.0.1:5174"

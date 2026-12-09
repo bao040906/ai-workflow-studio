@@ -40,7 +40,7 @@ it('activates on hosted Canvas origin, resists legacy /assets/bridge.js overwrit
 
   // 1. Run canvas-bridge-main.js at document_start
   new Function(bridgeMainCode)();
-  expect((globalThis as any).chrome?.tabs?.__aiwsBridgeVersion).toBe('1.6.106');
+  expect((globalThis as any).chrome?.tabs?.__aiwsBridgeVersion).toBe('1.6.107');
 
   // 2. Simulate legacy /assets/bridge.js overwriting globalThis.chrome
   Object.defineProperty(globalThis, 'chrome', {
@@ -52,7 +52,7 @@ it('activates on hosted Canvas origin, resists legacy /assets/bridge.js overwrit
 
   // Trigger DOMContentLoaded as HTML parsing finishes
   document.dispatchEvent(new Event('DOMContentLoaded'));
-  expect((globalThis as any).chrome.tabs.__aiwsBridgeVersion).toBe('1.6.106');
+  expect((globalThis as any).chrome.tabs.__aiwsBridgeVersion).toBe('1.6.107');
 
   // 3. Verify POLL_FLOW_RESULT with real numeric tabId=17 (not virtualFlowTabId) routes to FLOW_WEB_POLL
   const postedRequests: any[] = [];
