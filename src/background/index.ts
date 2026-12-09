@@ -1,7 +1,7 @@
 import { attachFlowFileInPage, encodeFlowImage, isFlowAsbUrl, readFlowAsbImageInPage } from '../providers/flow/mediaTransport';
 import {activateFlowGenerate} from '../providers/flow/activateGenerate';
 import {activateNativeFlowGenerate,nativeFlowProjectUrl} from '../providers/flow/nativeGenerate';
-import {exportFlowVideoInPage,observeFlowExport} from '../providers/flow/exportVideo';
+import {exportFlowVideoInPage,observeFlowExport,readFlowExportVideoInPage} from '../providers/flow/exportVideo';
 import {activateProviderTab} from '../providers/activateProviderTab';
 import {isFlowExportToken} from '../providers/flow/exportToken';
 /**
@@ -130,7 +130,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         flowExports.set(key,exportTask);
         void exportTask.catch(()=>flowExports.delete(key));
       }
-      flowExports.get(key)!.then(receipt=>sendResponse({success:true,receipt})).catch(error=>sendResponse({success:false,error:error.message}));return true;
+      flowExports.get(key)!.then(async receipt=>{
+        const [read]=await chrome.scripting.executeScript({target:{tabId:sender.tab!.id!},world:'MAIN',func:readFlowExportVideoInPage,args:[receipt.url]});
+        if(!read?.result?.dataUrl)throw Error('FLOW_EXPORT_READ_FAILED');
+        sendResponse({success:true,receipt:{...receipt,dataUrl:read.result.dataUrl,mimeType:read.result.mimeType}});
+      }).catch(error=>sendResponse({success:false,error:error.message}));return true;
     }
     case 'FLOW_ACTIVATE_GENERATE': {
       if(!sender.tab?.id||!sender.url?.startsWith('https://flow.google.com/')){sendResponse({success:false,error:'FLOW_ACTIVATION_INVALID_SENDER'});return false;}

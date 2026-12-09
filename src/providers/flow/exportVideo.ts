@@ -24,6 +24,18 @@ export async function exportFlowVideoInPage(token:string,nativeChoice=false){
  return {attempted:true,requestedResolution};
 }
 
+/** Read the completed browser-local export in its owning Flow page. */
+export async function readFlowExportVideoInPage(url:string){
+ if(location.hostname!=='flow.google.com'||(!url.startsWith('blob:https://flow.google.com/')&&!url.startsWith('https://flow.google.com/')))throw Error('FLOW_EXPORT_INVALID_URL');
+ const response=await fetch(url,{credentials:'include'});
+ if(!response.ok)throw Error('FLOW_EXPORT_READ_FAILED: '+response.status);
+ const blob=await response.blob();
+ if(!blob.size||blob.size>50*1024*1024||!/^video\//.test(blob.type))throw Error('FLOW_EXPORT_INVALID_VIDEO');
+ const bytes=new Uint8Array(await blob.arrayBuffer());let binary='';
+ for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
+ return {dataUrl:`data:${blob.type};base64,${btoa(binary)}`,bytes:blob.size,mimeType:blob.type};
+}
+
 /** Observe real Chrome download lifecycle. No result until nonempty file completes. */
 export async function observeFlowExport(_tabId:number,title:string,activate:()=>Promise<unknown>,timeoutMs=300000){
  const prefix=title.normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu,'').toLowerCase().slice(0,20);

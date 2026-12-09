@@ -1129,7 +1129,7 @@
             const task = chrome.runtime.sendMessage({ action: "FLOW_EXPORT_VIDEO", payload: { token: resultIdentifier, title, projectId: handle.projectId } }).then((reply) => {
               console.info("[AI Workflow Studio] Export response", JSON.stringify({ resultIdentifier, success: reply?.success, error: reply?.error, bytes: reply?.receipt?.bytes, filename: reply?.receipt?.filename }));
               if (!reply?.success) throw Error(reply?.error || "FLOW_EXPORT_FAILED");
-              const result = { success: true, state: "completed", outputs: [{ id: resultIdentifier, url: reply.receipt.url, mimeType: "video/mp4" }], downloadReceipt: reply.receipt, executionHandle: handle };
+              const result = { success: true, state: "completed", outputs: [{ id: resultIdentifier, url: reply.receipt.dataUrl || reply.receipt.url, mimeType: reply.receipt.mimeType || "video/mp4" }], downloadReceipt: reply.receipt, executionHandle: handle };
               completedResults.set(resultIdentifier, result);
               activeFlowTask = null;
               return result;
