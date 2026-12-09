@@ -122,8 +122,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           // before clicking it. Do not gate that real click on a serialized
           // readiness flag: Flow can rerender its React menu between the two
           // script injections and make that flag stale or absent.
-          if(native)await activateNativeFlowGenerate(tabId,nativeFlowProjectUrl(sender.url!,payload.projectId),payload.token);
-          return results;
+          const choice=results[0]?.result;
+          if(!choice?.requestedResolution)throw Error('FLOW_EXPORT_QUALITY_MISSING');
+          if(native)await activateNativeFlowGenerate(tabId,nativeFlowProjectUrl(sender.url!,payload.projectId),payload.token,choice.requestedResolution);
+          return choice;
         });
         flowExports.set(key,exportTask);
         void exportTask.catch(()=>flowExports.delete(key));

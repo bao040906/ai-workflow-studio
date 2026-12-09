@@ -9,7 +9,8 @@ export function nativeFlowProjectUrl(senderUrl:string,projectId:string){
 export function shouldRescueFlowSubmit(state:{promptPresent:boolean;submitReady:boolean;generationVisible:boolean;hasForm:boolean}){
  return state.promptPresent&&state.submitReady&&!state.generationVisible;
 }
-export async function activateNativeFlowGenerate(tabId:number,expectedUrl:string,exportToken?:string){
+export async function activateNativeFlowGenerate(tabId:number,expectedUrl:string,exportToken?:string,exportQuality='1080p'){
+ if(!/^\d{3,4}p$/.test(exportQuality))throw Error('FLOW_EXPORT_INVALID_QUALITY');
  if(exportToken!==undefined&&!isFlowExportToken(exportToken))throw Error('FLOW_NATIVE_INVALID_EXPORT_TOKEN');
  const expected=new URL(expectedUrl);
  if(expected.origin!=='https://flow.google.com'||!/^\/project\/[\w-]+$/.test(expected.pathname))throw Error('FLOW_NATIVE_INVALID_TARGET');
@@ -17,7 +18,7 @@ export async function activateNativeFlowGenerate(tabId:number,expectedUrl:string
  const tab=await chrome.tabs.get(tabId);
  if(!tab.url||new URL(tab.url).origin!==expected.origin||new URL(tab.url).pathname!==expected.pathname)throw Error('FLOW_PROJECT_CHANGED: before attach; expected '+expected.pathname+'; tab '+(tab.url?new URL(tab.url).pathname:'unavailable'));
  await activateProviderTab(tabId,'flow',expected.pathname.split('/').pop());
- const readPoint=async()=>{const results=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',args:[exportToken||null],func:(token:string|null)=>{
+ const readPoint=async()=>{const results=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',args:[exportToken||null,exportQuality],func:(token:string|null,quality:string)=>{
   try{
    const composer=document.querySelector<HTMLElement>('flow-base-prompt-box');
    const hasLayout=document.documentElement.getClientRects().length>0;
@@ -26,7 +27,7 @@ export async function activateNativeFlowGenerate(tabId:number,expectedUrl:string
    const isGenerate=(e:HTMLButtonElement)=>e.classList.contains('generate-icon-button')||[e.getAttribute('aria-label'),e.title,e.innerText].some(value=>/^(generate|generate video|create|create video|tạo|tạo video|bắt đầu tạo)$/i.test((value||'').trim()));
    const exportTile=token?Array.from(document.querySelectorAll('flow-grid-tile-container')).find(t=>t.getAttribute('data-aiws-export')===token):null;
    if(token&&(!exportTile||exportTile.querySelector('flow-pending-tile')))throw Error('FLOW_VIDEO_NOT_READY');
-   const button=token?Array.from(document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')).find(e=>/^1080p/.test((e.textContent||'').trim())&&e.getAttribute('aria-disabled')!=='true'&&!e.disabled&&visible(e)):[...flowButtons.filter(isGenerate),...flowButtons.filter(e=>e.type==='submit'&&!isGenerate(e))].find(e=>visible(e)&&!e.disabled&&e.getAttribute('aria-disabled')!=='true');
+   const button=token?Array.from(document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')).find(e=>(e.textContent||'').trim().match(/^\d{3,4}p\b/)?.[0]===quality&&e.getAttribute('aria-disabled')!=='true'&&!e.disabled&&visible(e)):[...flowButtons.filter(isGenerate),...flowButtons.filter(e=>e.type==='submit'&&!isGenerate(e))].find(e=>visible(e)&&!e.disabled&&e.getAttribute('aria-disabled')!=='true');
    if(!button)throw Error(token?'FLOW_1080P_OPTION_NOT_VISIBLE':'FLOW_GENERATE_NOT_READY');
    if(button.disabled)throw Error(token?'FLOW_1080P_UNAVAILABLE':'FLOW_GENERATE_NOT_READY');
    if(button.getAttribute('aria-disabled')==='true')throw Error('FLOW_1080P_UNAVAILABLE');
@@ -145,15 +146,15 @@ export async function activateNativeFlowGenerate(tabId:number,expectedUrl:string
      }
    }
    if(exportToken!==undefined){
-     const menuStillOpen=async()=>{await new Promise(r=>setTimeout(r,400));const [state]=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:()=>Array.from(document.querySelectorAll<HTMLElement>('[role=menuitem]')).some(e=>/^1080p/.test((e.textContent||'').trim())&&e.getClientRects().length>0)});return state?.result===true;};
+     const menuStillOpen=async()=>{await new Promise(r=>setTimeout(r,400));const [state]=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',args:[exportQuality],func:(quality:string)=>Array.from(document.querySelectorAll<HTMLElement>('[role=menuitem]')).some(e=>(e.textContent||'').trim().match(/^\d{3,4}p\b/)?.[0]===quality&&e.getClientRects().length>0)});return state?.result===true;};
      if(await menuStillOpen()){
        await clickPoint(await readReadyPoint());
        if(await menuStillOpen()){
          // Some Flow menu versions handle a DOM click even when the debugger
          // input only focuses the item. Keep the fallback bound to this tile.
-         await chrome.scripting.executeScript({target:{tabId},world:'MAIN',args:[exportToken],func:(token:string)=>{
+         await chrome.scripting.executeScript({target:{tabId},world:'MAIN',args:[exportToken,exportQuality],func:(token:string,quality:string)=>{
            if(!Array.from(document.querySelectorAll('flow-grid-tile-container')).some(e=>e.getAttribute('data-aiws-export')===token))return;
-           const item=Array.from(document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')).find(e=>/^1080p/.test((e.textContent||'').trim())&&e.getClientRects().length>0);
+           const item=Array.from(document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')).find(e=>(e.textContent||'').trim().match(/^\d{3,4}p\b/)?.[0]===quality&&e.getClientRects().length>0);
            if(item&&!item.disabled&&item.getAttribute('aria-disabled')!=='true')item.click();
          }});
          if(await menuStillOpen())throw Error('FLOW_1080P_CLICK_NOT_ACKNOWLEDGED');
