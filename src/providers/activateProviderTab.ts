@@ -4,7 +4,7 @@ export async function activateProviderTab(tabId: number, provider: 'flow' | 'mus
     if (!url) return false;
     const parsed = new URL(url);
     return provider === 'flow'
-      ? parsed.origin === 'https://flow.google.com' && (!expectedProjectId || parsed.pathname === `/project/${expectedProjectId}`)
+      ? parsed.origin === 'https://flow.google.com' && (!expectedProjectId || parsed.pathname.match(/^\/project\/([a-zA-Z0-9_-]+)(?:\/|$)/)?.[1] === expectedProjectId)
       : parsed.protocol === 'https:' && /(^|\.)muse\.ai$/.test(parsed.hostname);
   };
   const before = await chrome.tabs.get(tabId);

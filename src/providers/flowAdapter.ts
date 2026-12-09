@@ -2,6 +2,7 @@ import { isFlowAsbUrl, prepareFlowImageForTab, readFlowAsbImageInPage } from './
 import { BaseAdapter } from './baseAdapter';
 import { ProviderCapabilities, ProviderJobRequest, ProviderJobResult } from '../domain/models';
 import { reloadAndProbeTab } from './reloadAndProbeTab';
+import { activateProviderTab } from './activateProviderTab';
 
 export type FlowExecutionStage =
   | 'validate'
@@ -165,7 +166,7 @@ export class FlowAdapter extends BaseAdapter {
 
   private static submitLanes = new Map<number, Promise<void>>();
 
-  async getStatus(target?: { projectId?: string; tabId?: number }): Promise<{
+  async getStatus(target?: { projectId?: string; tabId?: number; rebind?: boolean }): Promise<{
     ready: boolean;
     authenticated: boolean;
     details?: string;
@@ -176,6 +177,9 @@ export class FlowAdapter extends BaseAdapter {
     version?: string;
     executionHandle?: any;
   }> {
+    if (target?.rebind && typeof location !== 'undefined' && location.protocol !== 'chrome-extension:' && typeof chrome !== 'undefined' && !chrome.scripting?.executeScript && chrome.tabs?.sendMessage) {
+      return chrome.tabs.sendMessage('aiws-hosted-flow-tab' as any, {action:'RESET_FLOW_CONTEXT'});
+    }
     if (typeof chrome === 'undefined' || !chrome.tabs?.query) {
       try {
         return await this.webBridge('FLOW_WEB_STATUS', target);
@@ -188,6 +192,7 @@ export class FlowAdapter extends BaseAdapter {
         };
       }
     }
+    if (target?.rebind) target = { rebind: true };
     let tabs: chrome.tabs.Tab[] = [];
     if (target?.tabId !== undefined && typeof chrome.tabs.get === 'function') {
       try {
@@ -255,12 +260,19 @@ export class FlowAdapter extends BaseAdapter {
       };
     }
     const diagnostics: string[] = [];
-    for (const tab of [...tabs].sort((a, b) => Number(!!b.active) - Number(!!a.active))) {
+    const ordered = [...tabs].sort((a, b) => Number(!!b.active) - Number(!!a.active) || (b.lastAccessed || 0) - (a.lastAccessed || 0));
+    const candidates = target?.rebind ? ordered.filter(tab => /\/project\/[a-zA-Z0-9_-]+/.test(tab.url || '')).slice(0, 1) : ordered;
+    if (target?.rebind && !candidates.length) return {ready:false,authenticated:false,errorCode:'FLOW_HOME_PAGE',details:'Mở một project trong tab Flow rồi bấm Reset lại.'};
+    for (const tab of candidates) {
       if (tab.id === undefined) continue;
       try {
+        if (target?.rebind) {
+          const projectId = tab.url!.match(/\/project\/([a-zA-Z0-9_-]+)/)![1];
+          await activateProviderTab(tab.id, 'flow', projectId);
+        }
         let state;
         try {
-          state = await chrome.tabs.sendMessage(tab.id, { action: 'CHECK_STATUS' });
+          state = await chrome.tabs.sendMessage(tab.id, { action: target?.rebind ? 'RESET_FLOW_CONTEXT' : 'CHECK_STATUS' });
         } catch (connectionError: any) {
           if (!/Receiving end does not exist|Could not establish connection/i.test(connectionError.message || '')) {
             throw connectionError;
@@ -271,7 +283,7 @@ export class FlowAdapter extends BaseAdapter {
             );
           }
           await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
-          state = await chrome.tabs.sendMessage(tab.id, { action: 'CHECK_STATUS' });
+          state = await chrome.tabs.sendMessage(tab.id, { action: target?.rebind ? 'RESET_FLOW_CONTEXT' : 'CHECK_STATUS' });
         }
         if (state?.projectId && state?.editorPresent) {
           return {

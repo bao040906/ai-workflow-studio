@@ -367,7 +367,13 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
   const { action, payload } = message || {};
 
   switch (action) {
+    case 'RESET_FLOW_CONTEXT':
     case 'CHECK_STATUS': {
+      const currentProject = GoogleFlowDOMDriver.getProjectId();
+      if (action === 'RESET_FLOW_CONTEXT' && activeFlowTask?.projectId !== currentProject) {
+        activeFlowTask = null;
+        preSubmitSnapshots.clear(); requests.clear(); completedResults.clear(); pendingVideoExports.clear();
+      }
       const hostname = typeof window !== 'undefined' ? window.location?.hostname || '' : 'localhost';
       const href = typeof window !== 'undefined' ? window.location?.href || '' : '';
       const hasSession = typeof document !== 'undefined' ? document.cookie?.length > 0 : false;
