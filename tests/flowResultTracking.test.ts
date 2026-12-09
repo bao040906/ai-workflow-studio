@@ -85,7 +85,7 @@ it('recovers a uniquely new tile when Flow omits the prompt from its title',()=>
   expect(pollRes.errorCode).toBe('FLOW_SUBMISSION_UNCERTAIN');
   expect(pollRes.error).toContain('does not prove the request was rejected');
   expect(attach).toHaveBeenCalledTimes(1);
-  expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(chrome.runtime.sendMessage).mock.calls.filter((call:any[])=>call[0]?.action==='FLOW_ACTIVATE_GENERATE')).toHaveLength(1);
   vi.useRealTimers();
   vi.unstubAllGlobals();
  });

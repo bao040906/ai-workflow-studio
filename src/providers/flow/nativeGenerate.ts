@@ -1,3 +1,5 @@
+import {activateProviderTab} from '../activateProviderTab';
+import {isFlowExportToken} from './exportToken';
 /** User-opted-in experimental build only. Never accepts arbitrary debugger commands. */
 export function nativeFlowProjectUrl(senderUrl:string,projectId:string){
  if(new URL(senderUrl).origin!=='https://flow.google.com'||!/^[\w-]+$/.test(projectId))throw Error('FLOW_NATIVE_INVALID_TARGET');
@@ -8,12 +10,13 @@ export function shouldRescueFlowSubmit(state:{promptPresent:boolean;submitReady:
  return state.promptPresent&&state.submitReady&&!state.generationVisible;
 }
 export async function activateNativeFlowGenerate(tabId:number,expectedUrl:string,exportToken?:string){
- if(exportToken!==undefined&&!/^snap_[\w-]+$/.test(exportToken))throw Error('FLOW_NATIVE_INVALID_EXPORT_TOKEN');
+ if(exportToken!==undefined&&!isFlowExportToken(exportToken))throw Error('FLOW_NATIVE_INVALID_EXPORT_TOKEN');
  const expected=new URL(expectedUrl);
  if(expected.origin!=='https://flow.google.com'||!/^\/project\/[\w-]+$/.test(expected.pathname))throw Error('FLOW_NATIVE_INVALID_TARGET');
  if(!await chrome.permissions.contains({permissions:['debugger']}))throw Error('FLOW_NATIVE_PERMISSION_REQUIRED');
  const tab=await chrome.tabs.get(tabId);
  if(!tab.url||new URL(tab.url).origin!==expected.origin||new URL(tab.url).pathname!==expected.pathname)throw Error('FLOW_PROJECT_CHANGED: before attach; expected '+expected.pathname+'; tab '+(tab.url?new URL(tab.url).pathname:'unavailable'));
+ await activateProviderTab(tabId,'flow',expected.pathname.split('/').pop());
  const readPoint=async()=>{const results=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',args:[exportToken||null],func:(token:string|null)=>{
   try{
    const composer=document.querySelector<HTMLElement>('flow-base-prompt-box');

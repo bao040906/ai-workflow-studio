@@ -1,6 +1,6 @@
 {
   "name": "ai-workflow-studio",
-  "version": "1.6.101",
+  "version": "1.6.102",
   "description": "AI Workflow Studio - Advanced AI Generation, Motion Studio, and Visual Workflow Automation Extension",
   "private": true,
   "type": "module",

@@ -477,6 +477,8 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
         let submitted=false;
         let draftInputsVerified=false;
         try {
+          const activation=await chrome.runtime.sendMessage({action:'ACTIVATE_PROVIDER_TAB',payload:{projectId:currentProjectId}});
+          if(!activation?.success)throw Error(activation?.error||'PROVIDER_TAB_NOT_VISIBLE');
           const uploadCache=new Map<string,unknown>();
           const uploadOnce=async(file:any)=>{
             const cacheKey=String(file.id||file.url||file.name||'');
@@ -528,6 +530,8 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
             return b&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'&&b;
           },'generate enabled after input verification');
           await GoogleFlowDOMDriver.submitAndConfirm(verifiedButton,tracked,async()=>{
+            const active=await chrome.runtime.sendMessage({action:'ACTIVATE_PROVIDER_TAB',payload:{projectId:currentProjectId}});
+            if(!active?.success)throw Error(active?.error||'PROVIDER_TAB_NOT_VISIBLE');
             const reply=await chrome.runtime.sendMessage({action:'FLOW_ACTIVATE_GENERATE',payload:{projectId:currentProjectId}});
             console.info('[AI Workflow Studio] Generate activation response',JSON.stringify({success:reply?.success,error:reply?.error,resultIdentifier}));
             if(!reply?.success)throw Error(reply?.error||'FLOW_ACTIVATION_FAILED');
@@ -823,6 +827,8 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
         let submitted = false;
         let sendAttempted = false;
         try {
+          const activation=await chrome.runtime.sendMessage({action:'ACTIVATE_PROVIDER_TAB'});
+          if(!activation?.success)throw Error(activation?.error||'PROVIDER_TAB_NOT_VISIBLE');
           const prompt = String(payload.prompt || '');
           const refs = Array.isArray(payload.refMedia) ? payload.refMedia : [];
           const queryEditor = () => document.querySelector<HTMLElement>('textarea[aria-label*="Nhắn tin" i], textarea[placeholder*="Nhắn tin" i], textarea[aria-label*="Message" i], textarea[placeholder*="Message" i], [contenteditable="true"][role="textbox"], textarea');
@@ -980,6 +986,8 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
             return 'unchanged' as const;
           };
           const sendCurrentDraft = async () => {
+            const active=await chrome.runtime.sendMessage({action:'ACTIVATE_PROVIDER_TAB'});
+            if(!active?.success)throw Error(active?.error||'PROVIDER_TAB_NOT_VISIBLE');
             const sendBtn = await waitForMuseSendControl(museEditor);
             if (!sendBtn.isConnected || isMuseSendControlDisabled(sendBtn)) throw Error('MUSE_SEND_BUTTON_NOT_READY');
             sendAttempted = true;

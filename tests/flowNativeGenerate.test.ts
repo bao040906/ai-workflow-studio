@@ -1,5 +1,6 @@
 import {it,expect,vi,afterEach} from 'vitest';
 import {activateNativeFlowGenerate,shouldRescueFlowSubmit} from '../src/providers/flow/nativeGenerate';
+vi.mock('../src/providers/activateProviderTab',()=>({activateProviderTab:vi.fn().mockResolvedValue(undefined)}));
 afterEach(()=>vi.unstubAllGlobals());
 const url='https://flow.google.com/project/p';
 it('rescues a Flow draft only when it remains populated, send-ready, idle, and form-backed',()=>{

@@ -601,7 +601,7 @@ it('finds Muse’s unlabeled icon send control and waits for attachment processi
   vi.useFakeTimers();
   try {
     vi.resetModules();
-    vi.stubGlobal('chrome', { runtime: { onMessage: { addListener: vi.fn(), removeListener: vi.fn() }, sendMessage: vi.fn() } });
+    vi.stubGlobal('chrome', { runtime: { onMessage: { addListener: vi.fn(), removeListener: vi.fn() }, sendMessage: vi.fn().mockResolvedValue({success:true}) } });
     Object.defineProperty(window, 'location', { value: { hostname: 'muse.ai', pathname: '/thread/new' }, configurable: true });
     document.body.innerHTML = '<div role="log"></div><form><textarea aria-label="Nhắn tin"></textarea><div><button type="button" aria-label="Voice input">Mic</button><button type="button" aria-disabled="true"><svg></svg></button></div></form>';
     const [voiceButton, sendButton] = Array.from(document.querySelectorAll<HTMLElement>('form button'));

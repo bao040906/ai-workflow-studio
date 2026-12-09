@@ -2,6 +2,8 @@ import { attachFlowFileInPage, encodeFlowImage, isFlowAsbUrl, readFlowAsbImageIn
 import {activateFlowGenerate} from '../providers/flow/activateGenerate';
 import {activateNativeFlowGenerate,nativeFlowProjectUrl} from '../providers/flow/nativeGenerate';
 import {exportFlowVideoInPage,observeFlowExport} from '../providers/flow/exportVideo';
+import {activateProviderTab} from '../providers/activateProviderTab';
+import {isFlowExportToken} from '../providers/flow/exportToken';
 /**
  * Chrome Extension Manifest V3 Background Service Worker
  * Coordinates background queues, watchdog reconciliation, tab communications, and MCP sync.
@@ -96,13 +98,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   const { action, payload } = message || {};
 
   switch (action) {
+    case 'ACTIVATE_PROVIDER_TAB': {
+      const provider=sender.url?.startsWith('https://flow.google.com/')?'flow':
+        sender.url&&/^https:\/\/(?:[^/]+\.)?muse\.ai\//i.test(sender.url)?'muse':null;
+      if(!sender.tab?.id||!provider){sendResponse({success:false,error:'PROVIDER_ACTIVATION_INVALID_SENDER'});return false;}
+      activateProviderTab(sender.tab.id,provider,payload?.projectId)
+        .then(()=>sendResponse({success:true})).catch(error=>sendResponse({success:false,error:error.message}));
+      return true;
+    }
     case 'FLOW_EXPORT_VIDEO': {
-      if(!sender.tab?.id||!sender.url?.startsWith('https://flow.google.com/')||!/^snap_[\w-]+$/.test(payload?.token||'')){sendResponse({success:false,error:'FLOW_EXPORT_INVALID_SENDER'});return false;}
+      if(!sender.tab?.id||!sender.url?.startsWith('https://flow.google.com/')||!isFlowExportToken(payload?.token)){sendResponse({success:false,error:'FLOW_EXPORT_INVALID_SENDER'});return false;}
       const key=sender.tab.id+':'+payload.token;
       if(!flowExports.has(key)){
         if(flowExports.size>=100){sendResponse({success:false,error:'FLOW_EXPORT_SESSION_LIMIT'});return false;}
         const tabId=sender.tab.id;
         const exportTask=observeFlowExport(tabId,payload.title,async()=>{
+          await activateProviderTab(tabId,'flow',payload.projectId);
           const native=chrome.runtime.getManifest().permissions?.includes('debugger');
           const results=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:exportFlowVideoInPage,args:[payload.token,!!native]});
           // exportFlowVideoInPage has already opened Download > 1080p and
