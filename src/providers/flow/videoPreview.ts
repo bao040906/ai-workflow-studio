@@ -21,9 +21,23 @@ export async function readFlowVideoPreviewInPage(token: string) {
       const allowed = parsed.protocol === 'blob:' ? url.startsWith('blob:https://flow.google.com/') :
         parsed.protocol === 'https:' && /(^|\.)(flow\.google\.com|googleusercontent\.com|googleapis\.com)$/.test(parsed.hostname);
       if (!allowed) throw Error('FLOW_VIDEO_PREVIEW_INVALID_URL');
-      const response = await fetch(url, { credentials: parsed.origin === location.origin ? 'include' : 'omit' });
-      if (!response.ok) throw Error('FLOW_VIDEO_PREVIEW_READ_FAILED');
+      let response: Response;
+      try {
+        response = await fetch(url, { credentials: parsed.origin === location.origin ? 'include' : 'omit' });
+        if (!response.ok && parsed.protocol === 'https:') {
+          response = await fetch(url, { credentials: parsed.origin === location.origin ? 'include' : 'omit', headers: {Range:'bytes=0-'} });
+        }
+      } catch (error: any) {
+        if (parsed.protocol !== 'https:') throw error;
+        return {sourceUrl:url,readError:'FLOW_VIDEO_PAGE_FETCH_FAILED: '+String(error?.message||error)};
+      }
+      if (!response.ok) return {sourceUrl:url,readError:'FLOW_VIDEO_PAGE_HTTP_'+response.status};
+      const range = response.headers?.get('content-range')?.match(/^bytes\s+(\d+)-(\d+)\/(\d+)$/i);
+      if (response.status===206 && (!range || Number(range[1])!==0 || Number(range[2])+1!==Number(range[3]))) {
+        return {sourceUrl:url,readError:'FLOW_VIDEO_PAGE_PARTIAL_RESPONSE'};
+      }
       const blob = await response.blob();
+      if (parsed.protocol==='https:' && !blob.type.startsWith('video/')) return {sourceUrl:url,readError:'FLOW_VIDEO_PAGE_MIME_'+blob.type};
       if (!blob.size || blob.size > 50 * 1024 * 1024 || !blob.type.startsWith('video/')) throw Error('FLOW_VIDEO_PREVIEW_INVALID_BYTES');
       const bytes = new Uint8Array(await blob.arrayBuffer()); let binary = '';
       for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

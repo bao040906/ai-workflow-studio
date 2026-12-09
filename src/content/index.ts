@@ -652,7 +652,8 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
               completedResults.set(resultIdentifier,result);activeFlowTask=null;preSubmitSnapshots.delete(resultIdentifier);return result;
             }).catch(error=>{
               pendingVideoExports.delete(resultIdentifier);
-              return {success:false,state:'needs_reconciliation',errorCode:'FLOW_VIDEO_PREVIEW_READ_FAILED',error:error.message,executionHandle:handle};
+              console.warn('[AI Workflow Studio] Video preview read failed',String(error.message));
+              return {success:false,state:'needs_user_action',errorCode:'FLOW_VIDEO_PREVIEW_READ_FAILED',error:error.message,executionHandle:handle};
             });
             pendingVideoExports.set(resultIdentifier,task);
           }

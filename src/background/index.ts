@@ -5,6 +5,7 @@ import {exportFlowVideoInPage,observeFlowExport,readFlowExportVideoInPage} from 
 import {activateProviderTab} from '../providers/activateProviderTab';
 import {isFlowExportToken} from '../providers/flow/exportToken';
 import {readFlowVideoPreviewInPage} from '../providers/flow/videoPreview';
+import {readFlowVideoBytes} from '../providers/flow/readVideoBytes';
 /**
  * Chrome Extension Manifest V3 Background Service Worker
  * Coordinates background queues, watchdog reconciliation, tab communications, and MCP sync.
@@ -112,7 +113,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({success:false,error:'FLOW_VIDEO_PREVIEW_INVALID_SENDER'}); return false;
       }
       chrome.scripting.executeScript({target:{tabId:sender.tab.id},world:'MAIN',func:readFlowVideoPreviewInPage,args:[payload.token]})
-        .then(results => sendResponse({success:true, ...results[0]?.result}))
+        .then(async results => {
+          const result=results[0]?.result;
+          if(result?.dataUrl) {sendResponse({success:true,...result});return;}
+          if(!result?.sourceUrl) throw Error('FLOW_VIDEO_PREVIEW_SOURCE_MISSING');
+          try {sendResponse({success:true,...await readFlowVideoBytes(result.sourceUrl)});}
+          catch(error:any) {throw Error((result.readError||'FLOW_VIDEO_PAGE_READ_FAILED')+'; '+error.message);}
+        })
         .catch(error => sendResponse({success:false,error:error.message}));
       return true;
     }
