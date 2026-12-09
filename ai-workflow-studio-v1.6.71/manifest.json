@@ -1,0 +1,115 @@
+{
+  "manifest_version": 3,
+  "name": "AI Workflow Studio",
+  "short_name": "AI Studio",
+  "version": "1.6.71",
+  "description": "AI Workflow Studio: Advanced AI Generation, Motion Studio, and Visual Workflow Automation",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "AI Workflow Studio"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "sidebar.html"
+  },
+  "permissions": [
+    "activeTab",
+    "storage",
+    "unlimitedStorage",
+    "sidePanel",
+    "scripting",
+    "tabs",
+    "downloads",
+    "notifications",
+    "alarms",
+    "debugger"
+  ],
+  "host_permissions": [
+    "https://flow.google.com/*",
+    "*://chatgpt.com/*",
+    "*://gemini.google.com/*",
+    "https://muse.ai/*",
+    "https://*.muse.ai/*",
+    "https://grok.com/*",
+    "https://*.grok.com/*",
+    "<all_urls>"
+  ],
+  "externally_connectable": {
+    "matches": [
+      "http://127.0.0.1/*",
+      "https://ai-workflow-studio-canvas.ngocjbaor-1619.chatgpt.site/*"
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://flow.google.com/*",
+        "*://chatgpt.com/*",
+        "*://gemini.google.com/*",
+        "https://muse.ai/*",
+        "https://*.muse.ai/*",
+        "https://grok.com/*",
+        "https://*.grok.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://ai-workflow-studio-canvas.ngocjbaor-1619.chatgpt.site/canvas*",
+        "http://127.0.0.1:5174/canvas*"
+      ],
+      "js": [
+        "canvas-bridge-main.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://ai-workflow-studio-canvas.ngocjbaor-1619.chatgpt.site/canvas*",
+        "http://127.0.0.1:5174/canvas*"
+      ],
+      "js": [
+        "canvas-bridge-content.js"
+      ],
+      "run_at": "document_start"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "sidebar.html",
+        "workflow.html",
+        "studio.html",
+        "settings.html",
+        "icons/*.png",
+        "assets/*"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ]
+}
+
+
+
+
+
+
+
+
+
+
+

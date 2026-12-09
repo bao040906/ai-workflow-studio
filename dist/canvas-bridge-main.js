@@ -59,6 +59,9 @@
         const handle = message?.payload?.handle || message?.payload;
         return callExtension("FLOW_WEB_POLL", handle);
       }
+      if (action === "READ_FLOW_IMAGE") {
+        return callExtension("FLOW_WEB_READ_IMAGE", message?.payload);
+      }
       if (tabId !== virtualFlowTabId && typeof tabId !== "number") {
         if (existingTabs?.sendMessage) return existingTabs.sendMessage(tabId, message);
         throw new Error("EXTENSION_TAB_BRIDGE_UNAVAILABLE");
