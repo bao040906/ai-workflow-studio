@@ -516,12 +516,28 @@ it('does not report Muse running when Send leaves the prompt in the composer', a
       action: 'SUBMIT_MUSE_PROMPT', payload: { tabId: 42, jobId: 'stuck', itemId: 'draft', prompt: 'make video', mediaType: 'Video' },
     }, {}, resolve));
     await vi.runAllTimersAsync();
-    expect(await response).toMatchObject({ success: false, state: 'needs_reconciliation', errorCode: 'MUSE_SUBMISSION_UNCERTAIN' });
+    expect(await response).toMatchObject({ success: false, state: 'needs_user_action', errorCode: 'MUSE_SUBMISSION_NOT_ACCEPTED' });
     expect(click).toHaveBeenCalledTimes(1);
     expect((document.querySelector('textarea') as HTMLTextAreaElement).value).toBe('make video');
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('reloads and retries one Muse submission only after confirmed non-acceptance', async () => {
+  const tab={id:42,url:'https://muse.ai/thread/new',status:'complete',active:true};
+  const handle={tabId:42,jobId:'m-retry',itemId:'item',resultIdentifier:'muse_m-retry_item'};
+  const send=vi.fn(async(_id:number,message:any)=>{
+    if(message.action==='CHECK_MUSE_STATUS')return {ready:true,authenticated:true};
+    if(send.mock.calls.filter(([,m])=>m.action==='SUBMIT_MUSE_PROMPT').length===1)return {success:false,state:'needs_user_action',errorCode:'MUSE_SUBMISSION_NOT_ACCEPTED',error:'unchanged draft'};
+    return {success:true,state:'running',executionHandle:handle};
+  });
+  const reload=vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('chrome',{tabs:{query:vi.fn().mockResolvedValue([tab]),get:vi.fn().mockResolvedValue(tab),reload,sendMessage:send}});
+  const result=await new MuseAdapter().submit({jobId:'m-retry',itemId:'item',prompt:'make video',mediaType:'Video',model:'spark-1.3'});
+  expect(result).toMatchObject({success:true,state:'running',executionHandle:handle});
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls.filter(([,m])=>m.action==='SUBMIT_MUSE_PROMPT')).toHaveLength(2);
 });
 
 it('does not restore a consumed Muse prompt and reference image after Send', async () => {

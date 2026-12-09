@@ -49,14 +49,17 @@ it('recovers a uniquely new tile when Flow omits the prompt from its title',()=>
   vi.spyOn(contentMod.GoogleFlowDOMDriver,'findEditor').mockReturnValue(editor as any);
   vi.spyOn(driverMod.FlowV2Driver,'wait').mockImplementation(async(read:any)=>read());
   vi.spyOn(driverMod.FlowV2Driver,'prepare').mockResolvedValue([]);
+  const attach=vi.spyOn(driverMod.FlowV2Driver,'attachInputs').mockResolvedValue([{slot:'reference',index:0,src:'data:image/png;base64,aGVsbG8='}]);
   vi.spyOn(driverMod.FlowV2Driver,'assertFramesReady').mockImplementation(()=>{});
   vi.spyOn(driverMod.FlowV2Driver,'assertReferencesReady').mockImplementation(()=>{});
+  vi.spyOn(driverMod.FlowV2Driver,'assertAttachedReceipts').mockImplementation(()=>{});
+  vi.spyOn(driverMod.FlowV2Driver,'assertTrackedInputsReady').mockImplementation(()=>{throw Error('FLOW_REFERENCE_NOT_ATTACHED');});
   vi.spyOn(contentMod.GoogleFlowDOMDriver,'clearAndInsertPrompt').mockResolvedValue(true);
   vi.spyOn(contentMod.GoogleFlowDOMDriver,'submitAndConfirm').mockImplementation(async(_button:any,tracked:any,activate?:()=>Promise<void>)=>{await activate?.();tracked.submissionAck='unconfirmed';});
   const submitRes:any=await new Promise(resolve=>{
    listener({
     action:'SUBMIT_FLOW_PROMPT',
-    payload:{tabId:5,jobId:'job-idle',itemId:'item-idle',prompt:'idle prompt',mediaType:'Image',model:'current-image'},
+    payload:{tabId:5,jobId:'job-idle',itemId:'item-idle',prompt:'idle prompt',mediaType:'Image',model:'current-image',refMedia:[{id:'ref-1',name:'reference.png',mimeType:'image/png',base64:'aGVsbG8='}]},
    },{},resolve);
   });
   expect(submitRes.success).toBe(true);
@@ -72,14 +75,16 @@ it('recovers a uniquely new tile when Flow omits the prompt from its title',()=>
    listener({action:'POLL_FLOW_RESULT',payload:{handle:submitRes.executionHandle}},{},resolve);
   });
   expect(retryRes.state).toBe('needs_reconciliation');
-  expect(retryRes.errorCode).toBe('FLOW_GENERATE_STUCK_AFTER_INPUTS_VERIFIED');
+  expect(retryRes.errorCode).toBe('FLOW_SUBMISSION_UNCERTAIN');
   expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({action:'FLOW_ACTIVATE_GENERATE',payload:{projectId:'proj-idle'}});
   await vi.advanceTimersByTimeAsync(91_000);
   const pollRes:any=await new Promise(resolve=>{
    listener({action:'POLL_FLOW_RESULT',payload:{handle:submitRes.executionHandle}},{},resolve);
   });
   expect(pollRes.state).toBe('needs_reconciliation');
-  expect(pollRes.errorCode).toBe('FLOW_GENERATE_STUCK_AFTER_INPUTS_VERIFIED');
+  expect(pollRes.errorCode).toBe('FLOW_SUBMISSION_UNCERTAIN');
+  expect(pollRes.error).toContain('does not prove the request was rejected');
+  expect(attach).toHaveBeenCalledTimes(1);
   expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(1);
   vi.useRealTimers();
   vi.unstubAllGlobals();

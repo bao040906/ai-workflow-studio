@@ -286,7 +286,9 @@ export class WorkflowEngine {
           quantity: cfg.quantity || 1,
           options: {
             thinkingLevel: cfg.thinkingLevel,
-            autoDownload: !!cfg.autoDownload,
+            // Older saved video nodes had no autoDownload field. Enable video
+            // retrieval by default for those nodes while honoring an explicit opt-out.
+            autoDownload: cfg.mediaType === 'Video' && cfg.autoDownload !== false,
             nodeId: cfg.nodeId,
             projectId: cfg.projectId || ctx.flowProjectId,
             tabId: typeof cfg.tabId === 'number' ? cfg.tabId : ctx.flowTabId,

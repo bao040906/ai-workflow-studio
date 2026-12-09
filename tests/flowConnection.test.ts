@@ -33,6 +33,24 @@ it('preserves uncertain submission instead of falling through to tab not found',
  try{const result=await new FlowAdapter().submit({jobId:'j',itemId:'i',prompt:'test',mediaType:'Image',model:'current-image'});expect(result.state).toBe('needs_reconciliation');expect(result.errorCode).toBe('FLOW_SUBMISSION_UNCERTAIN');expect(result.error).toContain('submission acknowledgement');expect(send).toHaveBeenCalledTimes(2);}finally{vi.unstubAllGlobals();}
 });
 
+it('reloads and retries one Flow submission only after confirmed non-acceptance',async()=>{
+ const handle={tabId:17,projectId:'p',jobId:'j',itemId:'i',resultIdentifier:'flow_j_i'};
+ const send=vi.fn(async(_id:number,message:any)=>{
+  if(message.action==='CHECK_STATUS')return {projectId:'p',editorPresent:true};
+  if(send.mock.calls.filter(([,m])=>m.action==='SUBMIT_FLOW_PROMPT').length===1)return {success:false,state:'needs_user_action',errorCode:'FLOW_SUBMISSION_NOT_ACCEPTED',error:'unchanged draft'};
+  return {success:true,state:'running',executionHandle:handle};
+ });
+ const tab={id:17,url:'https://flow.google.com/project/p',status:'complete',active:true};
+ const reload=vi.fn().mockResolvedValue(undefined);
+ vi.stubGlobal('chrome',{tabs:{query:vi.fn().mockResolvedValue([tab]),get:vi.fn().mockResolvedValue(tab),reload,sendMessage:send}});
+ try{
+  const result=await new FlowAdapter().submit({jobId:'j',itemId:'i',prompt:'test',mediaType:'Image',model:'current-image'});
+  expect(result).toMatchObject({success:true,state:'running',executionHandle:handle});
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls.filter(([,m])=>m.action==='SUBMIT_FLOW_PROMPT')).toHaveLength(2);
+ }finally{vi.unstubAllGlobals();}
+});
+
 it('defers external reference fetching until the Flow picker is ready',async()=>{
  const fetchSpy=vi.fn(async()=>{throw TypeError('Failed to fetch');});
  vi.stubGlobal('fetch',fetchSpy);
@@ -551,6 +569,7 @@ it('reuses completed upstream node output when running a single downstream node'
   await WorkflowEngine.execute(wf,undefined,{onlyNodeId:'vid1',reuseCompletedUpstream:true});
   expect(submitSpy).toHaveBeenCalledTimes(1);
   expect(submitSpy.mock.calls[0][0].mediaType).toBe('Video');
+  expect(submitSpy.mock.calls[0][0].options.autoDownload).toBe(true);
  }finally{submitSpy.mockRestore();}
 });
 

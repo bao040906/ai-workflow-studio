@@ -26,6 +26,12 @@ it('keeps a trusted submission in polling when Flow delays its result tile',asyn
  await expect(GoogleFlowDOMDriver.submitAndConfirm(button,{prompt:'my prompt',mediaType:'Image',baselineTiles:new Set()},activate)).resolves.toBeUndefined();
  expect(activate).toHaveBeenCalledTimes(1);
 });
+it('marks a Flow click as definitely not accepted only when the prompt and send control stay unchanged',async()=>{
+ document.body.innerHTML='<flow-base-prompt-box><div contenteditable="true" role="textbox" data-slate-editor="true">my prompt</div><button aria-label="Generate">arrow_forward</button></flow-base-prompt-box>';
+ const button=document.querySelector('button')!;
+ vi.spyOn(FlowV2Driver,'wait').mockRejectedValue(new Error('FLOW_TIMEOUT: submission acknowledgement'));
+ await expect(GoogleFlowDOMDriver.submitAndConfirm(button,{prompt:'my prompt',mediaType:'Image',baselineTiles:new Set(),expectedReferenceCount:0,expectedFrames:{first:false,last:false}},async()=>{})).rejects.toThrow('FLOW_SUBMISSION_NOT_ACCEPTED');
+});
 it('uses the page activation callback once without a second local click',async()=>{
  document.body.innerHTML='<button>Generate</button>';const button=document.querySelector('button')!;
  const local=vi.spyOn(button,'click');const activate=vi.fn(async()=>{const tile=document.createElement('flow-grid-tile-container');tile.textContent='my prompt';document.body.append(tile);});

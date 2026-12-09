@@ -1,6 +1,7 @@
 import { isFlowAsbUrl, prepareFlowImageForTab, readFlowAsbImageInPage } from './flow/mediaTransport';
 import { BaseAdapter } from './baseAdapter';
 import { ProviderCapabilities, ProviderJobRequest, ProviderJobResult } from '../domain/models';
+import { reloadAndProbeTab } from './reloadAndProbeTab';
 
 export type FlowExecutionStage =
   | 'validate'
@@ -495,6 +496,42 @@ export class FlowAdapter extends BaseAdapter {
                 });
               } else {
                 throw sendErr;
+              }
+            }
+
+            // Retry only when the content script has proved the exact draft and
+            // inputs remained present for five seconds with no acceptance signal.
+            if (response?.errorCode === 'FLOW_SUBMISSION_NOT_ACCEPTED' && response?.state === 'needs_user_action' && !response?.executionHandle) {
+              try {
+                await reloadAndProbeTab(tabId, {
+                  action: 'CHECK_STATUS',
+                  allowedUrl: /^https:\/\/flow\.google\.com\//i,
+                  label: 'FLOW',
+                  ready: (probe) => !!probe?.editorPresent && !!probe?.projectId && (!targetProjectId || probe.projectId === targetProjectId),
+                });
+                response = await chrome.tabs.sendMessage(tabId, {
+                  action: 'SUBMIT_FLOW_PROMPT',
+                  payload: { ...submitPayload, retryAfterVerifiedNotAccepted: true },
+                });
+              } catch (retryError: any) {
+                return {
+                  success: false,
+                  state: 'needs_user_action',
+                  errorCode: 'FLOW_SUBMISSION_RETRY_RELOAD_FAILED',
+                  stage: 'submit',
+                  error: `Flow proved the first click was not accepted, but reload/retry could not proceed: ${retryError?.message || retryError}`,
+                  userActionPrompt: 'Check that the same Google Flow project is open and ready, then run this node again.',
+                };
+              }
+              if (response?.errorCode === 'FLOW_SUBMISSION_NOT_ACCEPTED') {
+                return {
+                  success: false,
+                  state: 'needs_user_action',
+                  errorCode: 'FLOW_SUBMISSION_NOT_ACCEPTED_AFTER_RELOAD',
+                  stage: 'submit',
+                  error: response.error || 'Flow did not accept the command after one reload and retry.',
+                  userActionPrompt: 'The command was retried once after reload and is still not accepted. Inspect the Flow composer and connection.',
+                };
               }
             }
 

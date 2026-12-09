@@ -679,40 +679,61 @@
       if (activate) await activate();
       else if (button.form && button.type === "submit") button.form.requestSubmit(button);
       else button.click();
+      const acknowledge = () => {
+        const newTiles = Array.from(document.querySelectorAll("flow-grid-tile-container")).filter((tile) => !tracker.baselineTiles.has(tile));
+        const matches = newTiles.filter((tile) => flowPromptMatches(tile.textContent?.replace(/^play_circle/, "") || "", tracker.prompt));
+        if (matches.length === 1) {
+          tracker.tile = matches[0];
+          tracker.submissionAck = "new_tile";
+          return true;
+        }
+        if (matches.length > 1) return false;
+        const fullPrompt = tracker.prompt.replace(/\s+/g, " ").trim();
+        const embedded = fullPrompt ? newTiles.filter((tile) => (tile.textContent || "").replace(/\s+/g, " ").includes(fullPrompt)) : [];
+        if (embedded.length === 1) {
+          tracker.tile = embedded[0];
+          tracker.submissionAck = "new_tile";
+          return true;
+        }
+        const observable = newTiles.filter((tile) => tile.querySelector("flow-image-tile,flow-video-tile,video,img,[role=progressbar]") || /generating|đang tạo|creating/i.test(tile.textContent || ""));
+        if (observable.length === 1) {
+          tracker.tile = observable[0];
+          tracker.submissionAck = "new_tile";
+          return true;
+        }
+        const currentButton = _GoogleFlowDOMDriver.findSubmitButton();
+        if (currentButton && (currentButton.disabled || currentButton.getAttribute("aria-disabled") === "true")) {
+          tracker.submissionAck = "generate_disabled";
+          return true;
+        }
+        return false;
+      };
       try {
-        await FlowV2Driver.wait(() => {
-          const newTiles = Array.from(document.querySelectorAll("flow-grid-tile-container")).filter((tile) => !tracker.baselineTiles.has(tile));
-          const matches = newTiles.filter((tile) => flowPromptMatches(tile.textContent?.replace(/^play_circle/, "") || "", tracker.prompt));
-          if (matches.length === 1) {
-            tracker.tile = matches[0];
-            tracker.submissionAck = "new_tile";
-            return true;
-          }
-          if (matches.length > 1) return false;
-          const fullPrompt = tracker.prompt.replace(/\s+/g, " ").trim();
-          const embedded = fullPrompt ? newTiles.filter((tile) => (tile.textContent || "").replace(/\s+/g, " ").includes(fullPrompt)) : [];
-          if (embedded.length === 1) {
-            tracker.tile = embedded[0];
-            tracker.submissionAck = "new_tile";
-            return true;
-          }
-          const observable = newTiles.filter((tile) => tile.querySelector("flow-image-tile,flow-video-tile,video,img,[role=progressbar]") || /generating|đang tạo|creating/i.test(tile.textContent || ""));
-          if (observable.length === 1) {
-            tracker.tile = observable[0];
-            tracker.submissionAck = "new_tile";
-            return true;
-          }
-          const currentButton = _GoogleFlowDOMDriver.findSubmitButton();
-          if (currentButton && (currentButton.disabled || currentButton.getAttribute("aria-disabled") === "true")) {
-            tracker.submissionAck = "generate_disabled";
-            return true;
-          }
-          return false;
-        }, "submission acknowledgement (no automatic retry)", 2e4);
+        await FlowV2Driver.wait(acknowledge, "submission acknowledgement", 5e3);
       } catch (error) {
         if (!/^FLOW_TIMEOUT: submission acknowledgement/.test(error?.message || "")) throw error;
+        const editor = _GoogleFlowDOMDriver.findEditor();
+        const draftMatches = !!editor && flowPromptMatches(_GoogleFlowDOMDriver.editorText(editor), tracker.prompt);
+        const submit = _GoogleFlowDOMDriver.findSubmitButton();
+        const submitStillReady = !!submit && !submit.disabled && submit.getAttribute("aria-disabled") !== "true";
+        const noNewTile = !Array.from(document.querySelectorAll("flow-grid-tile-container")).some((tile) => !tracker.baselineTiles.has(tile));
+        const noPendingUi = !document.querySelector('flow-pending-tile,[role="progressbar"]');
+        const pageError = _GoogleFlowDOMDriver.checkPageErrors();
+        let inputsStillReady = false;
+        try {
+          FlowV2Driver.assertFramesReady({ frames: tracker.frames });
+          FlowV2Driver.assertTrackedInputsReady(tracker.expectedReferenceCount || 0, tracker.expectedFrames || { first: false, last: false });
+          inputsStillReady = true;
+        } catch {
+        }
+        const explicitInputRejection = !!pageError && /(?:missing|required|add|upload|select).{0,90}(?:prompt|image|reference|frame)|(?:prompt|image|reference|frame).{0,90}(?:missing|required|not attached|not uploaded|add|select)/i.test(pageError);
+        const definitelyNotAccepted = noNewTile && noPendingUi && submitStillReady && (draftMatches && !pageError || explicitInputRejection);
+        if (definitelyNotAccepted) {
+          tracker.submissionAck = "unconfirmed";
+          throw Error("FLOW_SUBMISSION_NOT_ACCEPTED: after five seconds the exact draft remained in the composer, Flow showed no generation activity, and Generate remained ready. Reload and prepare the requested inputs before one retry.");
+        }
         tracker.submissionAck = "unconfirmed";
-        console.warn("[AI Workflow Studio] Generate click dispatched; waiting for Flow result polling", JSON.stringify({ error: error.message }));
+        console.warn("[AI Workflow Studio] Generate acknowledgement is ambiguous; preserving task without retry", JSON.stringify({ error: error.message, draftMatches, inputsStillReady, submitStillReady, noNewTile, noPendingUi, pageError }));
       }
     }
     static async clearAndInsertPrompt(editor, text2) {
@@ -1017,15 +1038,17 @@
           } catch (error) {
             const rawMsg = String(error?.message || error || "");
             const extracted = rawMsg.match(/\b([A-Z][A-Z0-9_]{3,})\b/)?.[1];
-            const errorCode = submitted ? "FLOW_SUBMISSION_UNCERTAIN" : draftInputsVerified ? "FLOW_GENERATE_STUCK_AFTER_INPUTS_VERIFIED" : extracted || "FLOW_PREPARATION_FAILED";
+            const definitelyNotAccepted = /\bFLOW_SUBMISSION_NOT_ACCEPTED\b/.test(rawMsg);
+            const errorCode = definitelyNotAccepted ? "FLOW_SUBMISSION_NOT_ACCEPTED" : submitted ? "FLOW_SUBMISSION_UNCERTAIN" : draftInputsVerified ? "FLOW_GENERATE_STUCK_AFTER_INPUTS_VERIFIED" : extracted || "FLOW_PREPARATION_FAILED";
             const contextTag = `[job=${payload.jobId} item=${payload.itemId}${payload.options?.nodeId ? ` node=${payload.options.nodeId}` : ""}]`;
             const msg = rawMsg.includes(payload.itemId) ? rawMsg : `${rawMsg} ${contextTag}`;
             console.warn("[AI Workflow Studio] Flow submission stopped", JSON.stringify({ submitted, errorCode, error: rawMsg, jobId: payload.jobId, itemId: payload.itemId, nodeId: payload.options?.nodeId, resultIdentifier }));
-            if (!submitted) {
+            if (!submitted || definitelyNotAccepted) {
               activeFlowTask = null;
               preSubmitSnapshots.delete(resultIdentifier);
+              requests.delete(resultIdentifier);
             }
-            sendResponse({ success: false, state: submitted || draftInputsVerified ? "needs_reconciliation" : "needs_user_action", errorCode, error: draftInputsVerified ? `Flow image/frame and full prompt are present and verified, but the workflow stopped at the Generate control/dispatch step: ${msg}` : msg, executionHandle: handle, userActionPrompt: draftInputsVerified ? "Flow inputs are verified. Inspect the Generate button and current Flow composer state here; do not resend until reconciled." : "Inspect the Flow draft; no automatic retry." });
+            sendResponse({ success: false, state: definitelyNotAccepted ? "needs_user_action" : submitted || draftInputsVerified ? "needs_reconciliation" : "needs_user_action", errorCode, error: definitelyNotAccepted ? msg : draftInputsVerified ? `Flow image/frame and full prompt are present and verified, but the workflow stopped at the Generate control/dispatch step: ${msg}` : msg, executionHandle: definitelyNotAccepted ? void 0 : handle, userActionPrompt: definitelyNotAccepted ? "Flow still showed the unchanged prompt and verified inputs after five seconds; the adapter will reload this tab and retry once." : draftInputsVerified ? "Flow inputs are verified. Inspect the Generate button and current Flow composer state here; do not resend until reconciled." : "Inspect the Flow draft; no automatic retry." });
           }
         })();
         break;
@@ -1140,25 +1163,22 @@
           const draft = editor instanceof HTMLInputElement || editor instanceof HTMLTextAreaElement ? editor.value : editor?.innerText || "";
           const sameDraft = !!tracked && !!editor && flowPromptMatches(draft, tracked.prompt);
           if (tracked?.submissionAck === "unconfirmed" && tracked.inputsVerifiedAtSubmit && editor && !draft.trim()) tracked.submissionAck = "draft_consumed";
-          let inputsReadyNow = false;
           let inputRecheckError = "";
           if (tracked) {
             try {
               FlowV2Driver.assertTrackedInputsReady(tracked.expectedReferenceCount || 0, tracked.expectedFrames || { first: false, last: false });
-              inputsReadyNow = true;
             } catch (error) {
               inputRecheckError = String(error?.message || error);
             }
           }
           if (elapsed > 9e4 && !hasPendingUi && submitIdle) {
             const accepted = tracked?.submissionAck === "new_tile" || tracked?.submissionAck === "generate_disabled" || tracked?.submissionAck === "draft_consumed";
-            const inputStateChanged = !!tracked?.inputsVerifiedAtSubmit && (!sameDraft || !inputsReadyNow);
             sendResponse({
               success: false,
               state: "needs_reconciliation",
-              errorCode: accepted ? "FLOW_SUBMISSION_ACK_WITHOUT_RESULT" : inputStateChanged ? "FLOW_SUBMISSION_INPUTS_CHANGED_ON_RECHECK" : tracked?.inputsVerifiedAtSubmit ? "FLOW_GENERATE_STUCK_AFTER_INPUTS_VERIFIED" : "FLOW_SUBMISSION_NOT_OBSERVED",
-              error: accepted ? `Flow consumed or acknowledged the Generate draft, but the result tile/progress was not available for this handle after ${Math.round(elapsed / 1e3)}s. The prompt/media were not resent to avoid creating a duplicate task (${handle.jobId}/${handle.itemId}).` : inputStateChanged ? `The pre-submit inputs were verified, but the live recheck found ${!sameDraft ? "the prompt is no longer an exact match" : inputRecheckError || "a requested image/frame missing or not loaded"}. No automatic resend was made; inspect this Flow draft before reconciling task ${handle.jobId}/${handle.itemId}.` : tracked?.inputsVerifiedAtSubmit ? `Flow image/frame input(s) and full prompt were verified in the composer before Generate, but no generation tile/progress appeared after ${Math.round(elapsed / 1e3)}s for task ${handle.jobId}/${handle.itemId}. The task is stuck at Flow's Generate acknowledgement/dispatch stage; do not add duplicate inputs.` : `No active Flow generation tile or progress was observed after ${Math.round(elapsed / 1e3)}s for task ${handle.jobId}/${handle.itemId}.`,
-              userActionPrompt: accepted ? "Flow showed signs that the original Generate action was accepted. Inspect the Flow project before retrying to avoid a duplicate." : inputStateChanged ? "Flow prompt or media changed after the pre-submit check. No automatic resend was made; inspect the Flow draft before another manual run." : tracked?.inputsVerifiedAtSubmit ? "The exact prompt and loaded image/frame inputs were rechecked. No automatic resend was made without proof Flow rejected the first action." : "Inspect the Flow tab to verify whether generation started before retrying.",
+              errorCode: accepted ? "FLOW_SUBMISSION_ACK_WITHOUT_RESULT" : tracked?.inputsVerifiedAtSubmit ? "FLOW_SUBMISSION_UNCERTAIN" : "FLOW_SUBMISSION_NOT_OBSERVED",
+              error: accepted ? `Flow consumed or acknowledged the Generate draft, but the result tile/progress was not available for this handle after ${Math.round(elapsed / 1e3)}s. The prompt/media were not resent to avoid creating a duplicate task (${handle.jobId}/${handle.itemId}).` : tracked?.inputsVerifiedAtSubmit ? `Flow verified the full prompt and requested images/frames before Generate, but no reliable acceptance or result signal appeared after ${Math.round(elapsed / 1e3)}s for task ${handle.jobId}/${handle.itemId}. The post-click composer changed (${!sameDraft ? "prompt changed or was consumed" : inputRecheckError || "an attachment is no longer shown"}); that does not prove the request was rejected, so no duplicate inputs were added.` : `No active Flow generation tile or progress was observed after ${Math.round(elapsed / 1e3)}s for task ${handle.jobId}/${handle.itemId}.`,
+              userActionPrompt: accepted ? "Flow showed signs that the original Generate action was accepted. Inspect the Flow project before retrying to avoid a duplicate." : tracked?.inputsVerifiedAtSubmit ? "The task remains uncertain because the composer changed after Generate. Inspect the Flow project before retrying; missing chips after submission are not proof the image failed to send." : "Inspect the Flow tab to verify whether generation started before retrying.",
               executionHandle: handle,
               handle
             });
@@ -1414,7 +1434,7 @@
               });
             };
             const waitForAcceptance = async () => {
-              const deadline = Date.now() + 25e3;
+              const deadline = Date.now() + 5e3;
               while (Date.now() < deadline) {
                 if (accepted()) return "accepted";
                 const livePrompt2 = readEditor();
@@ -1435,6 +1455,23 @@
             };
             const sendState = await sendCurrentDraft();
             if (sendState !== "accepted") {
+              const threadNow = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
+              const sameThread = threadNow === originalThread;
+              const draftUnchanged = readEditor() === prompt;
+              const refsStillAttached = attachedRefs();
+              const newPromptPosted = promptOccurrences() > baselinePromptCount;
+              let sendStillReady = false;
+              try {
+                const liveSend = await waitForMuseSendControl(museEditor);
+                sendStillReady = liveSend.isConnected && !isMuseSendControlDisabled(liveSend);
+              } catch {
+              }
+              const alertText = document.querySelector('[role="alert"],[data-testid*="error" i]')?.textContent?.trim() || "";
+              const explicitInputReject = /(?:missing|required|add|upload|select).{0,90}(?:prompt|image|reference|media)|(?:prompt|image|reference|media).{0,90}(?:missing|required|not attached|not uploaded|add|select)/i.test(alertText);
+              const noAcceptanceEvidence = !accepted() && !newPromptPosted && sameThread;
+              if (sendState === "unchanged" && noAcceptanceEvidence && sendStillReady && (draftUnchanged && !alertText || explicitInputReject)) {
+                throw Error(`MUSE_SUBMISSION_NOT_ACCEPTED: after five seconds the unchanged prompt and ready Send control remained in the same thread without a task signal (reference readback: ${refsStillAttached ? "present" : "missing"}).`);
+              }
               throw Error("MUSE_SUBMISSION_UNCERTAIN: Muse did not expose a reliable task signal after Send; inspect the thread before another run.");
             }
             const threadId = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
@@ -1445,7 +1482,8 @@
               executionHandle: threadId && threadId !== "new" ? { ...handle, threadId } : handle
             });
           } catch (err) {
-            const uncertain = submitted || sendAttempted;
+            const definitelyNotAccepted = /\bMUSE_SUBMISSION_NOT_ACCEPTED\b/.test(String(err?.message || ""));
+            const uncertain = !definitelyNotAccepted && (submitted || sendAttempted);
             if (!uncertain) {
               activeMuseTask = null;
               preSubmitSnapshots.delete(resultIdentifier);
