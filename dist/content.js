@@ -882,7 +882,16 @@
   function handleContentMessage(message, sender, sendResponse) {
     const { action, payload } = message || {};
     switch (action) {
+      case "RESET_FLOW_CONTEXT":
       case "CHECK_STATUS": {
+        const currentProject = GoogleFlowDOMDriver.getProjectId();
+        if (action === "RESET_FLOW_CONTEXT" && activeFlowTask?.projectId !== currentProject) {
+          activeFlowTask = null;
+          preSubmitSnapshots.clear();
+          requests.clear();
+          completedResults.clear();
+          pendingVideoExports.clear();
+        }
         const hostname = typeof window !== "undefined" ? window.location?.hostname || "" : "localhost";
         const href = typeof window !== "undefined" ? window.location?.href || "" : "";
         const hasSession = typeof document !== "undefined" ? document.cookie?.length > 0 : false;
@@ -1113,14 +1122,32 @@
           sendResponse({ success: false, state: "failed", errorCode: "FLOW_GENERATION_FAILED", error: "Google Flow reported this generation failed. Inspect the tile before retrying.", executionHandle: handle });
           return true;
         }
-        if (tracked?.mediaType === "Video" && tracked.tile && (handle.autoDownload || !newMedia && tracked.tile.querySelector("flow-video-tile img"))) {
+        if (tracked?.mediaType === "Video" && tracked.tile) {
           const thumbnail = tracked.tile.querySelector("flow-video-tile img.thumbnail");
-          if (tracked.tile.querySelector("flow-pending-tile") || /\d+%/.test(tracked.tile.textContent || "") || !thumbnail?.complete || !thumbnail.naturalWidth) {
+          const player = tracked.tile.querySelector("flow-video-tile video");
+          const hasPlayableSource = !!(player?.currentSrc || player?.src || player?.querySelector("source")?.src);
+          if (tracked.tile.querySelector("flow-pending-tile") || /\d+%/.test(tracked.tile.textContent || "") || !hasPlayableSource && (!thumbnail?.complete || !thumbnail.naturalWidth)) {
             sendResponse({ success: true, state: "running", executionHandle: handle });
             return true;
           }
           if (!handle.autoDownload) {
-            sendResponse({ success: false, state: "needs_user_action", errorCode: "FLOW_VIDEO_MANUAL_EXPORT_REQUIRED", userActionPrompt: "Enable Auto download for DOM-rendered Flow videos or export the original manually.", executionHandle: handle });
+            if (!pendingVideoExports.has(resultIdentifier)) {
+              tracked.tile.setAttribute("data-aiws-export", resultIdentifier);
+              const task = chrome.runtime.sendMessage({ action: "FLOW_READ_VIDEO_PREVIEW", payload: { token: resultIdentifier } }).then((reply) => {
+                if (!reply?.success || !reply.dataUrl) throw Error(reply?.error || "FLOW_VIDEO_PREVIEW_READ_FAILED");
+                const result = { success: true, state: "completed", outputs: [{ id: resultIdentifier, url: reply.dataUrl, mimeType: reply.mimeType || "video/mp4" }], executionHandle: handle };
+                completedResults.set(resultIdentifier, result);
+                activeFlowTask = null;
+                preSubmitSnapshots.delete(resultIdentifier);
+                return result;
+              }).catch((error) => {
+                pendingVideoExports.delete(resultIdentifier);
+                console.warn("[AI Workflow Studio] Video preview read failed", String(error.message));
+                return { success: false, state: "needs_user_action", errorCode: "FLOW_VIDEO_PREVIEW_READ_FAILED", error: error.message, executionHandle: handle };
+              });
+              pendingVideoExports.set(resultIdentifier, task);
+            }
+            pendingVideoExports.get(resultIdentifier).then(sendResponse);
             return true;
           }
           if (!pendingVideoExports.has(resultIdentifier)) {

@@ -1,5 +1,5 @@
 (() => {
-  const BRIDGE_VERSION = "1.6.56";
+  const BRIDGE_VERSION = "1.6.107";
   const allowedOrigins = [
     "https://ai-workflow-studio-canvas.ngocjbaor-1619.chatgpt.site",
     "http://127.0.0.1:5174"
@@ -49,12 +49,13 @@
       if (queryUrl.includes("flow.google.com")) {
         const status = await callExtension("FLOW_WEB_STATUS").catch(() => null);
         const resolvedId = typeof status?.tabId === "number" ? status.tabId : virtualFlowTabId;
-        return [{ id: resolvedId, active: true, url: "https://flow.google.com/" }];
+        return [{ id: resolvedId, active: true, url: status?.projectId ? "https://flow.google.com/project/" + encodeURIComponent(status.projectId) : "https://flow.google.com/" }];
       }
       return existingTabs?.query ? existingTabs.query(queryInfo) : [];
     },
     async sendMessage(tabId, message) {
       const action = message?.action;
+      if (action === "RESET_FLOW_CONTEXT") return callExtension("FLOW_WEB_STATUS", {rebind:true});
       if (action === "POLL_FLOW_RESULT") {
         const handle = message?.payload?.handle || message?.payload;
         return callExtension("FLOW_WEB_POLL", handle);
@@ -70,7 +71,7 @@
         const status = await callExtension("FLOW_WEB_STATUS");
         return status?.ready && status?.authenticated
           ? {
-              projectId: "connected",
+              projectId: status.projectId,
               editorPresent: true,
               tabId: status.tabId,
               extensionId: status.extensionId,
