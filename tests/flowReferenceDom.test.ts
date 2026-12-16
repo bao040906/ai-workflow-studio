@@ -426,3 +426,13 @@ it('disambiguates near-identical gallery URLs and asset titles (nail-1 vs nail-1
  expect(FlowV2Driver.findFlowLibraryName('https://flow.google.com/asb/nail-1=s512-rw')).toBe('Nail Asset 1');
  expect(FlowV2Driver.findFlowLibraryName('https://flow.google.com/asb/nail-10')).toBe('Nail Asset 10');
 });
+
+it('replaces a retained first frame before attaching the requested frame',async()=>{
+ const slot=document.querySelectorAll('.frame-trigger')[0];slot.querySelector('.empty-chip')?.remove();
+ const old=document.createElement('flow-image-ingredient-chip');const image=document.createElement('img');image.src='https://flow.google.com/asb/stale';Object.defineProperty(image,'complete',{value:true});Object.defineProperty(image,'naturalWidth',{value:512});old.append(image);
+ const dismiss=document.createElement('div');dismiss.className='hover-icon-overlay';dismiss.innerHTML='<mat-icon>cancel</mat-icon>';dismiss.onclick=()=>old.remove();old.append(dismiss);slot.append(old);
+ const url='https://flow.google.com/asb/exact-frame';
+ const attach=vi.spyOn(FlowV2Driver,'attach').mockImplementation(async()=>{const chip=document.createElement('flow-image-ingredient-chip');const img=document.createElement('img');img.src=url;Object.defineProperty(img,'complete',{value:true});Object.defineProperty(img,'naturalWidth',{value:512});chip.append(img);slot.append(chip);return{name:'frame',slot:'first',src:url};});
+ await FlowV2Driver.attachInputs({frames:{firstFrame:{id:'first',name:'frame',url,mimeType:'image/png'}}},vi.fn());
+ expect(old.isConnected).toBe(false);expect(attach).toHaveBeenCalledTimes(1);expect(slot.querySelector('img')?.src).toBe(url);
+});

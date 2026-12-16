@@ -288,7 +288,7 @@
         );
       }
       removeAction.click();
-      await this.wait(() => !chip.isConnected || !this.images().includes(chipImage), `remove stale Flow reference ${index + 1}`, 5e3);
+      await this.wait(() => !chip.isConnected || !chip.contains(chipImage), `remove stale Flow reference ${index + 1}`, 5e3);
     }
     static assertFramesReady(request) {
       if (!request.frames) return;
@@ -370,15 +370,14 @@
           return !!chip && this.referenceMatches(target.image, chip);
         };
         const removeUnverifiedReference = async () => {
-          if (target.slot !== "reference" || !this.attachmentReady(target.slot, target.index)) return;
-          const chip = this.images(this.composer())[target.index];
+          if (!this.attachmentReady(target.slot, target.index)) return;
+          const chip = target.slot === "reference" ? this.images(this.composer())[target.index] : this.composer().querySelectorAll(".frame-trigger")[target.slot === "first" ? 0 : 1]?.querySelector("img");
           if (chip && !this.referenceMatches(target.image, chip)) {
             await this.removeStaleReference(chip, target.index);
           }
         };
         if (this.attachmentReady(target.slot, target.index)) {
           if (readyMatchesRequest()) continue;
-          if (target.slot !== "reference") throw this.frameMismatch(target.slot);
           await removeUnverifiedReference();
         }
         if (attachmentPresent(target.slot, target.index)) {
@@ -388,9 +387,6 @@
           attached.push(await this.attach(target.image, target.slot, upload));
         } catch (firstError) {
           if (readyMatchesRequest()) continue;
-          if (target.slot !== "reference" && this.attachmentReady(target.slot, target.index)) {
-            throw this.frameMismatch(target.slot);
-          }
           await removeUnverifiedReference();
           if (attachmentPresent(target.slot, target.index)) {
             throw Error(`FLOW_INPUT_PRESENT_BUT_INVALID: ${target.slot} was selected but did not finish loading (${firstError?.message || firstError}).`);
@@ -611,7 +607,9 @@
         const selectedLibraryName = this.findFlowLibraryName(actualSource);
         const pickerSourceMatchesRequest = !!expectedSource && selectedOptionSource === expectedSource;
         const actualNameConflicts = !!selectedLibraryName && selectedLibraryName !== expectedName;
-        if (actualNameConflicts || !(expectedSource ? actualCanonicalSource === expectedSource || await this.sameImagePixels(expectedSource, actualSource) : !!selectedOptionSource && (actualCanonicalSource === selectedOptionSource || await this.sameImagePixels(selectedOptionSource, actualSource)))) {
+        const sourceToVerify = expectedSource || selectedOptionSource;
+        const exactImage = !!sourceToVerify && (actualCanonicalSource === sourceToVerify || await this.sameImagePixels(sourceToVerify, actualSource));
+        if (!exactImage) {
           throw Error(`FLOW_REFERENCE_MISMATCH: selected Flow asset ${expectedName} does not match the requested image. Submission blocked.`);
         }
         const identity = this.referenceIdentity(image);
@@ -630,7 +628,9 @@
         const selectedLibraryName = this.findFlowLibraryName(actualSource);
         const pickerSourceMatchesRequest = !!expectedSource && selectedOptionSource === expectedSource;
         const actualNameConflicts = !!selectedLibraryName && selectedLibraryName !== expectedName;
-        if (actualNameConflicts || !(expectedSource ? actualCanonicalSource === expectedSource || await this.sameImagePixels(expectedSource, actualSource) : !!selectedOptionSource && (actualCanonicalSource === selectedOptionSource || await this.sameImagePixels(selectedOptionSource, actualSource)))) {
+        const sourceToVerify = expectedSource || selectedOptionSource;
+        const exactImage = !!sourceToVerify && (actualCanonicalSource === sourceToVerify || await this.sameImagePixels(sourceToVerify, actualSource));
+        if (!exactImage) {
           throw this.frameMismatch(slot);
         }
         const identity = this.referenceIdentity(image);

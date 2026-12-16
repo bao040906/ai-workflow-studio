@@ -1,3 +1,4 @@
+import {readFlowPreview} from './flowPreview';
 import { WorkflowDefinition, WorkflowNodeData, arePortsCompatible } from './types';
 import { providerRegistry } from '../providers/registry';
 import { db } from '../storage/db';
@@ -211,21 +212,29 @@ export class WorkflowEngine {
       const results=[];for(const prompt of inputs.prompt)results.push(await this.executeNode(data,{...inputs,prompt},ctx));return results;
     }
     const rawReferences = inputs.ref_media ?? inputs.image_ref;
-    const toWorkflowReference = (value: any, index: number) => {
+    const exactFlowImage=async(value:any)=>{
+      const url=typeof value==='string'?value:value?.outputUrl||value?.url;
+      if(value?.referenceDataUrl)return value.referenceDataUrl;
+      if(typeof window!=='undefined'&&/^https?:$/.test(window.location.protocol)&&url?.startsWith('https://flow.google.com/asb/')&&value?.executionHandle){
+        return await readFlowPreview(url,value.executionHandle);
+      }
+      return url;
+    };
+    const toWorkflowReference = async (value: any, index: number) => {
       if (typeof value === 'string') {
         return { id: 'workflow-ref-' + index, type: 'image' as const, url: value };
       }
       return {
         id: value?.id || ('workflow-ref-' + index),
         type: 'image' as const,
-        url: value?.outputUrl || value?.url,
+        url: await exactFlowImage(value),
         ...(value?.name ? { name: value.name } : {}),
         ...(value?.existingName ? { existingName: value.existingName } : {}),
         ...(value?.mimeType ? { mimeType: value.mimeType } : {}),
         ...(value?.base64 ? { base64: value.base64 } : {}),
       };
     };
-    const references = rawReferences == null ? undefined : [rawReferences].flat(Infinity).map(toWorkflowReference);
+    const references = rawReferences == null ? undefined : await Promise.all([rawReferences].flat(Infinity).map(toWorkflowReference));
 
     const resolvePrompt = (text: string = ''): string => {
       let resolved = text;
@@ -261,11 +270,11 @@ export class WorkflowEngine {
                   firstFrame:
                     typeof inputs.first_frame === 'string'
                       ? inputs.first_frame
-                      : inputs.first_frame?.outputUrl || inputs.first_frame?.url || inputs.first_frame,
+                      : await exactFlowImage(inputs.first_frame) || inputs.first_frame,
                   lastFrame:
                     typeof inputs.last_frame === 'string'
                       ? inputs.last_frame
-                      : inputs.last_frame?.outputUrl || inputs.last_frame?.url || inputs.last_frame,
+                      : await exactFlowImage(inputs.last_frame) || inputs.last_frame,
                 }
               : undefined,
           ratio: cfg.ratio || '16:9',
