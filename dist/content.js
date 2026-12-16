@@ -659,7 +659,7 @@
       const existingFirst = !!frameSlots[0]?.querySelector("img");
       const existingLast = !!frameSlots[1]?.querySelector("img");
       const occupied = !!(existingPrompt || existingImages || existingFirst || existingLast || composer.querySelector("flow-video-ingredient-chip"));
-      if (occupied && (!requestedPrompt || existingPrompt !== requestedPrompt || !!composer.querySelector("flow-video-ingredient-chip") || existingImages > requiredImages || existingFirst && !request.frames?.firstFrame || existingLast && !request.frames?.lastFrame || request.frames && existingImages > 0)) {
+      if (occupied && (!requestedPrompt || !!existingPrompt && existingPrompt !== requestedPrompt || !!composer.querySelector("flow-video-ingredient-chip") || existingImages > requiredImages || existingFirst && !request.frames?.firstFrame || existingLast && !request.frames?.lastFrame || request.frames && existingImages > 0)) {
         throw Error("FLOW_DRAFT_NOT_EMPTY: current Flow draft differs from this node; save or clear it before retrying");
       }
       if (requestedPrompt && existingPrompt === requestedPrompt && !request.frames && requiredImages > 0 && existingImages === requiredImages) {

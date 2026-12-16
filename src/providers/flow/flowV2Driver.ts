@@ -831,7 +831,7 @@ export class FlowV2Driver {
     // Flow can leave a verified draft behind when activation was interrupted. Resume
     // only when its full prompt and attachment shape belong to this request.
     if (occupied && (
-      !requestedPrompt || existingPrompt !== requestedPrompt ||
+      !requestedPrompt || (!!existingPrompt && existingPrompt !== requestedPrompt) ||
       !!composer.querySelector('flow-video-ingredient-chip') ||
       existingImages > requiredImages ||
       (existingFirst && !request.frames?.firstFrame) ||
