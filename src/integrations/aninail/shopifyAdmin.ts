@@ -1,6 +1,7 @@
 import { db } from '../../storage/db';
 import { normalizeSourceKey } from '../../pipeline/schema';
 import type { NormalizedCatalogProduct } from '../../pipeline/catalogSchema';
+import { catalogProductKey } from '../catalog/productIdentity';
 
 const BRIDGE_URL = 'http://127.0.0.1:8765';
 const SOURCE_KEY = normalizeSourceKey('aninail.com');
@@ -156,18 +157,20 @@ export async function testAniNailConnection(token: string): Promise<{ shopName: 
 
 /** Loads the normalized Shopify catalog through the local companion, then stores it in IndexedDB. */
 export async function syncAniNailCatalog(token: string, onProgress?: (count: number) => void): Promise<{
-  shopName: string; fetched: number; eligible: number; missingSku: number; duplicateSku: number;
+  shopName: string; fetched: number; products: number; eligible: number; missingSku: number; duplicateSku: number;
   latestSyncedAt: number; sample: Array<Pick<NormalizedCatalogProduct, 'title' | 'variantTitle' | 'sku' | 'skuMatchStatus'>>;
 }> {
   type SkuState = { count: number; firstId: string; duplicate: boolean; eligibleCount: number };
   const skuStates = new Map<string, SkuState>();
   const seenIds = new Set<string>();
+  const productKeys = new Set<string>();
   const sampleRows: NormalizedCatalogProduct[] = [];
 
   const bridgeSummary = await streamCatalogFromBridge(token, async rows => {
     if (!rows.length || rows.some(row => !row?.id || row.sourceKey !== SOURCE_KEY)) {
       throw new Error('ANI_BRIDGE_RESPONSE_INVALID');
     }
+    rows.forEach(row => productKeys.add(catalogProductKey(row)));
     await db.transaction('rw', db.catalog_products, async () => {
       const existing = await db.catalog_products.bulkGet(rows.map(row => row.id));
       const pendingById = new Map(rows.map(row => [row.id, row]));
@@ -232,6 +235,7 @@ export async function syncAniNailCatalog(token: string, onProgress?: (count: num
   }
   return {
     ...bridgeSummary,
+    products: productKeys.size,
     eligible,
     duplicateSku,
     sample: sampleRows.map(row => ({

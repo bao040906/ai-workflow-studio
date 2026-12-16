@@ -31,7 +31,7 @@ it('recovers a uniquely new tile when Flow omits the prompt from its title',()=>
   expect(GoogleFlowDOMDriver.findNewGenerationTile(tracker)).toBe(tile);
   expect(GoogleFlowDOMDriver.findNewMediaOutput(new Set(['https://flow.google.com/asb/before']),tracker.prompt,'Image',tracker)?.url).toBe('https://flow.google.com/asb/after');
  });
- it('does not resend an unconfirmed Flow draft or its references',async()=>{
+ it('retries once when the unchanged draft was not consumed, then returns FLOW_SUBMISSION_NOT_OBSERVED_AFTER_RETRY',async()=>{
   vi.resetModules();
   vi.useFakeTimers();
   let listener:any;
@@ -49,47 +49,41 @@ it('recovers a uniquely new tile when Flow omits the prompt from its title',()=>
   vi.spyOn(contentMod.GoogleFlowDOMDriver,'findEditor').mockReturnValue(editor as any);
   vi.spyOn(driverMod.FlowV2Driver,'wait').mockImplementation(async(read:any)=>read());
   vi.spyOn(driverMod.FlowV2Driver,'prepare').mockResolvedValue([]);
-  const attach=vi.spyOn(driverMod.FlowV2Driver,'attachInputs').mockResolvedValue([{slot:'reference',index:0,src:'data:image/png;base64,aGVsbG8='}]);
   vi.spyOn(driverMod.FlowV2Driver,'assertFramesReady').mockImplementation(()=>{});
   vi.spyOn(driverMod.FlowV2Driver,'assertReferencesReady').mockImplementation(()=>{});
-  vi.spyOn(driverMod.FlowV2Driver,'assertAttachedReceipts').mockImplementation(()=>{});
-  vi.spyOn(driverMod.FlowV2Driver,'assertTrackedInputsReady').mockImplementation(()=>{throw Error('FLOW_REFERENCE_NOT_ATTACHED');});
   vi.spyOn(contentMod.GoogleFlowDOMDriver,'clearAndInsertPrompt').mockResolvedValue(true);
   vi.spyOn(contentMod.GoogleFlowDOMDriver,'submitAndConfirm').mockImplementation(async(_button:any,tracked:any,activate?:()=>Promise<void>)=>{await activate?.();tracked.submissionAck='unconfirmed';});
   const submitRes:any=await new Promise(resolve=>{
    listener({
     action:'SUBMIT_FLOW_PROMPT',
-    payload:{tabId:5,jobId:'job-idle',itemId:'item-idle',prompt:'idle prompt',mediaType:'Image',model:'current-image',refMedia:[{id:'ref-1',name:'reference.png',mimeType:'image/png',base64:'aGVsbG8='}]},
+    payload:{tabId:5,jobId:'job-idle',itemId:'item-idle',prompt:'idle prompt',mediaType:'Image',model:'current-image'},
    },{},resolve);
   });
   expect(submitRes.success).toBe(true);
   expect(submitRes.executionHandle).toBeDefined();
-  await vi.advanceTimersByTimeAsync(35_000);
+  await vi.advanceTimersByTimeAsync(5_000);
   const midPollRes:any=await new Promise(resolve=>{
    listener({action:'POLL_FLOW_RESULT',payload:{handle:submitRes.executionHandle}},{},resolve);
   });
   expect(midPollRes.state).toBe('running');
-  expect(midPollRes.stage).toBeUndefined();
-  await vi.advanceTimersByTimeAsync(56_000);
+  await vi.advanceTimersByTimeAsync(3_000);
   const retryRes:any=await new Promise(resolve=>{
    listener({action:'POLL_FLOW_RESULT',payload:{handle:submitRes.executionHandle}},{},resolve);
   });
-  expect(retryRes.state).toBe('needs_reconciliation');
-  expect(retryRes.errorCode).toBe('FLOW_SUBMISSION_UNCERTAIN');
-  expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({action:'FLOW_ACTIVATE_GENERATE',payload:{projectId:'proj-idle'}});
+  expect(retryRes.state).toBe('running');
+  expect(retryRes.stage).toBe('submission_retry');
+  expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({action:'FLOW_ACTIVATE_GENERATE',payload:{projectId:'proj-idle',prompt:'idle prompt'}});
   await vi.advanceTimersByTimeAsync(91_000);
   const pollRes:any=await new Promise(resolve=>{
    listener({action:'POLL_FLOW_RESULT',payload:{handle:submitRes.executionHandle}},{},resolve);
   });
   expect(pollRes.state).toBe('needs_reconciliation');
-  expect(pollRes.errorCode).toBe('FLOW_SUBMISSION_UNCERTAIN');
-  expect(pollRes.error).toContain('does not prove the request was rejected');
-  expect(attach).toHaveBeenCalledTimes(1);
-  expect(vi.mocked(chrome.runtime.sendMessage).mock.calls.filter((call:any[])=>call[0]?.action==='FLOW_ACTIVATE_GENERATE')).toHaveLength(1);
+  expect(pollRes.errorCode).toBe('FLOW_SUBMISSION_NOT_OBSERVED_AFTER_RETRY');
+  expect(chrome.runtime.sendMessage).toHaveBeenCalledTimes(2);
   vi.useRealTimers();
   vi.unstubAllGlobals();
  });
-it('treats a blank composer after Generate as possibly consumed and never reattaches its image',async()=>{
+it('reattaches missing media and retries when the exact draft stays idle on two checks',async()=>{
  vi.resetModules();vi.useFakeTimers();let listener:any;
  const sendMessage=vi.fn().mockResolvedValue({success:true});
  vi.stubGlobal('chrome',{runtime:{onMessage:{addListener:(fn:any)=>{listener=fn;},removeListener:vi.fn()},sendMessage}});
@@ -103,24 +97,23 @@ it('treats a blank composer after Generate as possibly consumed and never reatta
  vi.spyOn(driver.FlowV2Driver,'prepare').mockResolvedValue([]);
  vi.spyOn(driver.FlowV2Driver,'assertFramesReady').mockImplementation(()=>{});
  vi.spyOn(driver.FlowV2Driver,'assertReferencesReady').mockImplementation(()=>{});
- vi.spyOn(driver.FlowV2Driver,'assertAttachedReceipts').mockImplementation(()=>{});
  vi.spyOn(driver.FlowV2Driver,'assertTrackedInputsReady').mockImplementation(()=>{throw Error('FLOW_REFERENCE_NOT_ATTACHED');});
  const attach=vi.spyOn(driver.FlowV2Driver,'attachInputs').mockResolvedValue([{slot:'reference'}]);
  vi.spyOn(content.GoogleFlowDOMDriver,'clearAndInsertPrompt').mockImplementation(async(_e:any,prompt:string)=>{editor.value=prompt;return true;});
  vi.spyOn(content.GoogleFlowDOMDriver,'submitAndConfirm').mockImplementation(async(_button:any,tracked:any,activate?:()=>Promise<void>)=>{await activate?.();tracked.submissionAck='unconfirmed';});
  const reference={id:'ref-1',name:'reference.png',mimeType:'image/png',base64:'aGVsbG8='};
  const submitted:any=await new Promise(resolve=>listener({action:'SUBMIT_FLOW_PROMPT',payload:{tabId:5,jobId:'repair-job',itemId:'repair-item',prompt:'repair prompt',mediaType:'Image',model:'current-image',refMedia:[reference]}},{},resolve));
- const attachCallsBeforePoll=attach.mock.calls.length;
- editor.value='';
- await vi.advanceTimersByTimeAsync(91_000);
+ await vi.advanceTimersByTimeAsync(5_000);
+ await new Promise(resolve=>listener({action:'POLL_FLOW_RESULT',payload:{handle:submitted.executionHandle}},{},resolve));
+ await vi.advanceTimersByTimeAsync(3_000);
  const result:any=await new Promise(resolve=>listener({action:'POLL_FLOW_RESULT',payload:{handle:submitted.executionHandle}},{},resolve));
- expect(result.state).toBe('needs_reconciliation');expect(result.errorCode).toBe('FLOW_SUBMISSION_ACK_WITHOUT_RESULT');
- expect(attach).toHaveBeenCalledTimes(attachCallsBeforePoll);
- expect(editor.value).toBe('');
- expect(sendMessage.mock.calls.filter((call:any[])=>call[0]?.action==='FLOW_ACTIVATE_GENERATE')).toHaveLength(1);
+ expect(result.state).toBe('running');expect(result.stage).toBe('submission_retry');
+ expect(attach).toHaveBeenCalledWith(expect.objectContaining({refMedia:[reference]}),expect.any(Function));
+ expect(editor.value).toBe('repair prompt');
+ expect(sendMessage.mock.calls.filter((call:any[])=>call[0]?.action==='FLOW_ACTIVATE_GENERATE')).toHaveLength(2);
  vi.useRealTimers();vi.unstubAllGlobals();
 });
-it('does not resend missing composer inputs after Flow acknowledged Generate',async()=>{
+it('does not resend missing composer inputs after Flow consumed the prompt',async()=>{
  vi.resetModules();vi.useFakeTimers();let listener:any;
  const sendMessage=vi.fn().mockResolvedValue({success:true});
  vi.stubGlobal('chrome',{runtime:{onMessage:{addListener:(fn:any)=>{listener=fn;},removeListener:vi.fn()},sendMessage}});
@@ -133,11 +126,10 @@ it('does not resend missing composer inputs after Flow acknowledged Generate',as
  vi.spyOn(driver.FlowV2Driver,'prepare').mockResolvedValue([]);
  vi.spyOn(driver.FlowV2Driver,'assertFramesReady').mockImplementation(()=>{});
  vi.spyOn(driver.FlowV2Driver,'assertReferencesReady').mockImplementation(()=>{});
- vi.spyOn(driver.FlowV2Driver,'assertAttachedReceipts').mockImplementation(()=>{});
  vi.spyOn(driver.FlowV2Driver,'assertTrackedInputsReady').mockImplementation(()=>{throw Error('FLOW_REFERENCE_NOT_ATTACHED');});
  const attach=vi.spyOn(driver.FlowV2Driver,'attachInputs').mockResolvedValue([]);
  vi.spyOn(content.GoogleFlowDOMDriver,'clearAndInsertPrompt').mockResolvedValue(true);
- vi.spyOn(content.GoogleFlowDOMDriver,'submitAndConfirm').mockImplementation(async(_button:any,tracked:any,activate?:()=>Promise<void>)=>{await activate?.();tracked.submissionAck='generate_disabled';});
+ vi.spyOn(content.GoogleFlowDOMDriver,'submitAndConfirm').mockImplementation(async(_button:any,tracked:any,activate?:()=>Promise<void>)=>{await activate?.();tracked.submissionAck='prompt_consumed';});
  const submitted:any=await new Promise(resolve=>listener({action:'SUBMIT_FLOW_PROMPT',payload:{tabId:5,jobId:'accepted-job',itemId:'accepted-item',prompt:'accepted prompt',mediaType:'Image',model:'current-image',refMedia:[{id:'ref-2',base64:'aGVsbG8=',mimeType:'image/png'}]}},{},resolve));
  const attachCallsBeforePoll=attach.mock.calls.length;
  editor.value='';await vi.advanceTimersByTimeAsync(91_000);
@@ -146,4 +138,10 @@ it('does not resend missing composer inputs after Flow acknowledged Generate',as
  expect(attach).toHaveBeenCalledTimes(attachCallsBeforePoll);
  expect(sendMessage.mock.calls.filter((call:any[])=>call[0]?.action==='FLOW_ACTIVATE_GENERATE')).toHaveLength(1);
  vi.useRealTimers();vi.unstubAllGlobals();
+});
+
+it('does not return the preceding image again when Flow only changes its thumbnail size',()=>{
+ document.body.innerHTML='<flow-grid-tile-container>next prompt<flow-image-tile><img src="https://flow.google.com/asb/previous=s1024-rw"></flow-image-tile></flow-grid-tile-container>';
+ const tracker:FlowLiveRequest={prompt:'next prompt',mediaType:'Image',baselineTiles:new Set(),tile:document.querySelector('flow-grid-tile-container')!};
+ expect(GoogleFlowDOMDriver.findNewMediaOutput(new Set(['https://flow.google.com/asb/previous=s512-rw']),'next prompt','Image',tracker)).toBeNull();
 });

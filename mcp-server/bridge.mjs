@@ -8,6 +8,9 @@ import http from 'http';
 import readline from 'readline';
 import fs from 'fs';
 import path from 'path';
+import os from 'os';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { fileURLToPath } from 'url';
 import { timingSafeEqual } from 'crypto';
 import { streamAniNailCatalog, testAniNailConnection } from './aninail-shopify.mjs';
@@ -36,6 +39,7 @@ const JOBS_FILE = process.env.MCP_JOBS_FILE || path.join(__dirname, 'shared-mcp-
 const PORT = Number(process.env.MCP_PORT || 8765);
 const HOST = '127.0.0.1';
 const MAX_SHEET_BODY_BYTES = 8 * 1024 * 1024;
+const execFileAsync = promisify(execFile);
 
 async function postGoogleAppsScript(url, payload) {
   let target = url;
@@ -47,7 +51,9 @@ async function postGoogleAppsScript(url, payload) {
       redirect: 'manual',
       headers: method === 'POST' ? { 'Content-Type': 'application/json' } : {},
       body: method === 'POST' ? body : undefined,
-      signal: AbortSignal.timeout(120_000),
+      // Leave headroom for a large catalog commit; Apps Script executions can
+      // legitimately take several minutes when applying tens of thousands of rows.
+      signal: AbortSignal.timeout(330_000),
     });
     if (![301, 302, 303, 307, 308].includes(response.status)) return response;
     const location = response.headers.get('location');
@@ -73,6 +79,10 @@ function handleCatalogSheetRequest(req, res, pathname) {
     '/catalog/sheet/test': 'test',
     '/catalog/sheet/stage': 'stage',
     '/catalog/sheet/finalize': 'finalize',
+    '/catalog/sheet/selected': 'selected',
+    '/catalog/sheet/ack': 'ack',
+    '/catalog/sheet/fail': 'fail',
+    '/catalog/sheet/pipeline': 'pipeline',
   };
   const action = routeActions[pathname];
   if (req.method !== 'POST' || !action) {
@@ -122,15 +132,118 @@ function handleCatalogSheetRequest(req, res, pathname) {
       if (!response.ok || !result?.success) {
         const errorCode = /^[A-Z0-9_]+$/.test(String(result?.errorCode || '')) ? result.errorCode : 'CATALOG_SHEET_REQUEST_REJECTED';
         res.writeHead(502, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-        res.end(JSON.stringify({ success: false, errorCode }));
+        const errorDetail = String(result?.errorDetail || '').replace(/[\r\n]/g, ' ').slice(0, 240);
+        const requestId = String(result?.requestId || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 48);
+        res.end(JSON.stringify({ success: false, errorCode, errorDetail, requestId }));
         return;
       }
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
       res.end(JSON.stringify({ success: true, result: result.result || result }));
     } catch (error) {
-      const errorCode = /^[A-Z0-9_]+$/.test(String(error?.message || '')) ? String(error.message) : 'CATALOG_SHEET_UPSTREAM_FAILED';
+      const rawMessage = String(error?.message || 'Upstream request failed');
+      const errorCode = /^[A-Z0-9_]+$/.test(rawMessage) ? rawMessage : 'CATALOG_SHEET_UPSTREAM_FAILED';
+      const requestId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      const causeCode = String(error?.cause?.code || '');
+      const errorDetail = (errorCode === 'CATALOG_SHEET_UPSTREAM_FAILED'
+        ? `${String(error?.name || 'Error')}: ${rawMessage}${causeCode ? ` (${causeCode})` : ''}`
+        : '')
+        .replaceAll(syncToken, '[redacted]')
+        .replaceAll(endpoint, '[Apps Script URL]')
+        .replace(/[\r\n|]/g, ' ')
+        .slice(0, 240);
       res.writeHead(502, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify({ success: false, errorCode }));
+      res.end(JSON.stringify({ success: false, errorCode, errorDetail, requestId }));
+    }
+  });
+}
+
+function sendA2Json(res, status, value) {
+  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  res.end(JSON.stringify(value));
+}
+
+/** Apply the configured logo locally with argument-array execution and constrained paths. */
+function handleA2Finalize(req, res) {
+  let body = '';
+  let size = 0;
+  let tooLarge = false;
+  req.on('data', chunk => {
+    if (tooLarge) return;
+    size += chunk.length;
+    if (size > 32 * 1024) {
+      tooLarge = true; req.pause();
+      sendA2Json(res, 413, { success: false, errorCode: 'A2_REQUEST_TOO_LARGE' });
+      return;
+    }
+    body += chunk.toString('utf8');
+  });
+  req.on('end', async () => {
+    if (res.writableEnded) return;
+    let temporaryPath = '';
+    try {
+      const request = JSON.parse(body || '{}');
+      const runId = String(request.runId || '').trim();
+      const sku = String(request.sku || '').normalize('NFKC').trim();
+      const safeSku = sku.replace(/[^\p{L}\p{N}_-]+/gu, '_').replace(/^_+|_+$/g, '').slice(0, 80);
+      const dateKey = String(request.dateKey || '');
+      if (!/^prun_[\w-]{8,100}$/.test(runId) || !safeSku || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)
+          || new Date(`${dateKey}T00:00:00Z`).toISOString().slice(0, 10) !== dateKey) {
+        return sendA2Json(res, 400, { success: false, errorCode: 'A2_FINALIZE_INPUT_INVALID' });
+      }
+      const ffmpeg = String(process.env.A2_FFMPEG_PATH || 'ffmpeg').trim();
+      const ffprobe = String(process.env.A2_FFPROBE_PATH || 'ffprobe').trim();
+      const logoPath = String(process.env.A2_LOGO_PATH || '').trim();
+      const outputRoot = String(process.env.A2_OUTPUT_DIR || '').trim();
+      const downloadRoot = String(process.env.A2_DOWNLOAD_DIR || path.join(os.homedir(), 'Downloads')).trim();
+      if (!ffmpeg) return sendA2Json(res, 503, { success: false, errorCode: 'A2_FFMPEG_NOT_CONFIGURED' });
+      if (!logoPath || !path.isAbsolute(logoPath)) return sendA2Json(res, 503, { success: false, errorCode: 'A2_LOGO_NOT_CONFIGURED' });
+      if (!outputRoot || !path.isAbsolute(outputRoot)) return sendA2Json(res, 503, { success: false, errorCode: 'A2_OUTPUT_DIR_NOT_CONFIGURED' });
+      if (!path.isAbsolute(downloadRoot)) return sendA2Json(res, 503, { success: false, errorCode: 'A2_DOWNLOAD_DIR_INVALID' });
+
+      const sourcePath = await fs.promises.realpath(String(request.sourcePath || ''));
+      const realDownloadRoot = await fs.promises.realpath(path.resolve(downloadRoot));
+      const relativeSource = path.relative(realDownloadRoot, sourcePath);
+      if (!relativeSource || relativeSource.startsWith('..') || path.isAbsolute(relativeSource)
+          || path.extname(sourcePath).toLowerCase() !== '.mp4') {
+        return sendA2Json(res, 400, { success: false, errorCode: 'A2_SOURCE_PATH_REJECTED' });
+      }
+      const sourceStat = await fs.promises.stat(sourcePath);
+      if (!sourceStat.isFile() || sourceStat.size < 1024) return sendA2Json(res, 400, { success: false, errorCode: 'A2_SOURCE_VIDEO_INVALID' });
+      const logoRealPath = await fs.promises.realpath(logoPath);
+      if (!(await fs.promises.stat(logoRealPath)).isFile()) return sendA2Json(res, 400, { success: false, errorCode: 'A2_LOGO_INVALID' });
+      const outputDirectory = path.resolve(outputRoot, dateKey, safeSku);
+      const rootRelative = path.relative(path.resolve(outputRoot), outputDirectory);
+      if (rootRelative.startsWith('..') || path.isAbsolute(rootRelative)) return sendA2Json(res, 400, { success: false, errorCode: 'A2_OUTPUT_PATH_REJECTED' });
+      await fs.promises.mkdir(outputDirectory, { recursive: true });
+      const finalPath = path.join(outputDirectory, `${safeSku}_1080p_logo.mp4`);
+      temporaryPath = path.join(outputDirectory, `.aiws-${runId}-${Date.now()}.tmp.mp4`);
+      const filter = '[1:v][0:v]scale2ref=w=main_w*0.18:h=main_h*0.18:force_original_aspect_ratio=decrease[logo][video];[video][logo]overlay=W-w-24:H-h-24[v]';
+      await execFileAsync(ffmpeg, [
+        '-hide_banner', '-loglevel', 'error', '-y', '-i', sourcePath, '-i', logoRealPath,
+        '-filter_complex', filter, '-map', '[v]', '-map', '0:a?', '-c:v', 'libx264', '-preset', 'medium',
+        '-crf', '18', '-c:a', 'copy', '-movflags', '+faststart', temporaryPath,
+      ], { windowsHide: true, timeout: 900_000, maxBuffer: 1024 * 1024 });
+      const outputStat = await fs.promises.stat(temporaryPath);
+      if (outputStat.size < 1024) throw new Error('A2_OUTPUT_VIDEO_INVALID');
+      const probe = await execFileAsync(ffprobe, [
+        '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=s=x:p=0', temporaryPath,
+      ], { windowsHide: true, timeout: 30_000, maxBuffer: 64 * 1024 });
+      const dimensions = String(probe.stdout || '').trim().split(/[x\r\n]+/).map(Number).filter(Number.isFinite);
+      if (dimensions.length < 2 || Math.max(...dimensions) < 1080) throw new Error('A2_OUTPUT_RESOLUTION_INVALID');
+      await fs.promises.rename(temporaryPath, finalPath);
+      temporaryPath = '';
+      return sendA2Json(res, 200, { success: true, result: {
+        runId, resolution: dimensions.join('x'), bytes: outputStat.size,
+        video1080Path: sourcePath, outputDirectory, finalPath,
+      } });
+    } catch (error) {
+      if (temporaryPath) await fs.promises.rm(temporaryPath, { force: true }).catch(() => {});
+      const message = String(error?.message || 'A2_FINALIZE_FAILED');
+      const errorCode = /^[A-Z0-9_]+$/.test(message) ? message
+        : error?.code === 'ENOENT' ? 'A2_TOOL_OR_FILE_NOT_FOUND'
+        : error?.code === 'ETIMEDOUT' ? 'A2_FFMPEG_TIMEOUT'
+        : 'A2_FINALIZE_FAILED';
+      return sendA2Json(res, 500, { success: false, errorCode, errorDetail: message.slice(0, 240) });
     }
   });
 }
@@ -356,14 +469,15 @@ export const server = http.createServer((req, res) => {
   }
 
   const pathname = new URL(req.url || '/', `http://${HOST}:${PORT}`).pathname;
-  if (pathname.startsWith('/aninail/') || pathname.startsWith('/dragon/') || pathname.startsWith('/catalog/sheet/')) {
+  if (pathname.startsWith('/aninail/') || pathname.startsWith('/dragon/') || pathname.startsWith('/catalog/sheet/') || pathname.startsWith('/pipeline/')) {
     const isAniRoute = pathname.startsWith('/aninail/');
     const isDragonRoute = pathname.startsWith('/dragon/');
+    const isPipelineRoute = pathname.startsWith('/pipeline/');
     const origin = String(req.headers.origin || '');
     const validOrigin = !origin || /^chrome-extension:\/\/[a-p]{32}$/.test(origin);
     if (!validOrigin) {
       res.writeHead(403, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-      res.end(JSON.stringify({ success: false, errorCode: isAniRoute ? 'ANI_BRIDGE_ORIGIN_REJECTED' : isDragonRoute ? 'DRAGON_BRIDGE_ORIGIN_REJECTED' : 'CATALOG_BRIDGE_ORIGIN_REJECTED' }));
+      res.end(JSON.stringify({ success: false, errorCode: isAniRoute ? 'ANI_BRIDGE_ORIGIN_REJECTED' : isDragonRoute ? 'DRAGON_BRIDGE_ORIGIN_REJECTED' : isPipelineRoute ? 'A2_BRIDGE_ORIGIN_REJECTED' : 'CATALOG_BRIDGE_ORIGIN_REJECTED' }));
       return;
     }
     if (origin) {
@@ -384,10 +498,11 @@ export const server = http.createServer((req, res) => {
     }
     const validRoute = isAniRoute ? ['/aninail/test', '/aninail/sync'].includes(pathname)
       : isDragonRoute ? ['/dragon/test', '/dragon/sync'].includes(pathname)
-        : ['/catalog/sheet/test', '/catalog/sheet/stage', '/catalog/sheet/finalize'].includes(pathname);
+        : isPipelineRoute ? ['/pipeline/finalize'].includes(pathname)
+          : ['/catalog/sheet/test', '/catalog/sheet/stage', '/catalog/sheet/finalize', '/catalog/sheet/selected', '/catalog/sheet/ack', '/catalog/sheet/fail', '/catalog/sheet/pipeline'].includes(pathname);
     if (req.method !== 'POST' || !validRoute) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ success: false, errorCode: isAniRoute ? 'ANI_BRIDGE_ROUTE_NOT_FOUND' : isDragonRoute ? 'DRAGON_BRIDGE_ROUTE_NOT_FOUND' : 'CATALOG_BRIDGE_ROUTE_NOT_FOUND' }));
+      res.end(JSON.stringify({ success: false, errorCode: isAniRoute ? 'ANI_BRIDGE_ROUTE_NOT_FOUND' : isDragonRoute ? 'DRAGON_BRIDGE_ROUTE_NOT_FOUND' : isPipelineRoute ? 'A2_BRIDGE_ROUTE_NOT_FOUND' : 'CATALOG_BRIDGE_ROUTE_NOT_FOUND' }));
       return;
     }
 
@@ -406,6 +521,10 @@ export const server = http.createServer((req, res) => {
       return;
     }
 
+    if (isPipelineRoute) {
+      handleA2Finalize(req, res);
+      return;
+    }
     if (!isAniRoute && !isDragonRoute) {
       handleCatalogSheetRequest(req, res, pathname);
       return;
@@ -525,4 +644,3 @@ if (process.env.NODE_ENV !== 'test') {
     console.error(`[MCP Bridge] HTTP Server listening on http://${HOST}:${PORT}`);
   });
 }
-

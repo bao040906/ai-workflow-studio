@@ -3,35 +3,7 @@ import { providerRegistry } from '../providers/registry';
 import { db } from '../storage/db';
 import { getSettings } from '../storage/chromeStorage';
 import {downloadVerifiedVideo} from '../providers/flow/videoDownload';
-import { videoSaveTarget, saveNodeVideo } from './videoSaving';
-
-/** Preserve image bytes and URL aliases when a media node feeds a provider node. */
-export function toWorkflowReference(value: any, index: number) {
-  const id = value?.id || `workflow-ref-${index}`;
-  if (typeof value === 'string') return { id, type: 'image' as const, url: value };
-
-  const isBlob = (candidate: unknown): candidate is Blob =>
-    typeof Blob !== 'undefined' && candidate instanceof Blob;
-  const blob = isBlob(value)
-    ? value
-    : isBlob(value?.blob)
-      ? value.blob
-      : isBlob(value?.outputBlob)
-        ? value.outputBlob
-        : undefined;
-  const url = value?.outputUrl || value?.url || value?.mediaUrl || value?.src || value?.dataUrl ||
-    (typeof value?.data === 'string' && /^data:image\/(?:png|jpeg|webp);/i.test(value.data) ? value.data : undefined);
-  return {
-    id,
-    type: 'image' as const,
-    ...(url ? { url: String(url) } : {}),
-    ...(value?.name ? { name: value.name } : {}),
-    ...(value?.existingName ? { existingName: value.existingName } : {}),
-    ...(value?.mimeType || blob?.type ? { mimeType: value?.mimeType || blob?.type } : {}),
-    ...(value?.base64 ? { base64: value.base64 } : {}),
-    ...(blob ? { blob } : {}),
-  };
-}
+import {storedBlobToDataUrl} from './bulkInputImages';
 
 function hasValidFlowHandle(handle: any): boolean {
   return !!handle && Number.isInteger(handle.tabId) && handle.tabId > 0 &&
@@ -235,12 +207,24 @@ export class WorkflowEngine {
     ctx: ExecutionContext
   ): Promise<any> {
     const cfg = data.config || {};
-    const saveTarget = ['flow_generate', 'muse'].includes(data.type)
-      ? await videoSaveTarget(cfg, cfg.mediaType || (data.type === 'muse' ? 'Video' : 'Image')) : null;
     if(['flow_generate','chatgpt','grok','gemini'].includes(data.type)&&Array.isArray(inputs.prompt)){
       const results=[];for(const prompt of inputs.prompt)results.push(await this.executeNode(data,{...inputs,prompt},ctx));return results;
     }
     const rawReferences = inputs.ref_media ?? inputs.image_ref;
+    const toWorkflowReference = (value: any, index: number) => {
+      if (typeof value === 'string') {
+        return { id: 'workflow-ref-' + index, type: 'image' as const, url: value };
+      }
+      return {
+        id: value?.id || ('workflow-ref-' + index),
+        type: 'image' as const,
+        url: value?.outputUrl || value?.url,
+        ...(value?.name ? { name: value.name } : {}),
+        ...(value?.existingName ? { existingName: value.existingName } : {}),
+        ...(value?.mimeType ? { mimeType: value.mimeType } : {}),
+        ...(value?.base64 ? { base64: value.base64 } : {}),
+      };
+    };
     const references = rawReferences == null ? undefined : [rawReferences].flat(Infinity).map(toWorkflowReference);
 
     const resolvePrompt = (text: string = ''): string => {
@@ -289,24 +273,20 @@ export class WorkflowEngine {
           quantity: cfg.quantity || 1,
           options: {
             thinkingLevel: cfg.thinkingLevel,
-            // Retrieval for Canvas never requires saving a file.
-            autoDownload: false,
+            autoDownload: !!cfg.autoDownload,
             nodeId: cfg.nodeId,
-            projectId: cfg.projectId || ctx.flowProjectId,
-            tabId: typeof cfg.tabId === 'number' ? cfg.tabId : ctx.flowTabId,
+            // A1 product branches are cloned from a Canvas template, which may
+            // contain a project/tab target from a different Chromium profile.
+            // Resolve these jobs against the active Flow tab in this browser.
+            projectId: cfg.a1Product?.jobId ? undefined : cfg.projectId || ctx.flowProjectId,
+            tabId: cfg.a1Product?.jobId ? undefined : typeof cfg.tabId === 'number' ? cfg.tabId : ctx.flowTabId,
           },
         };
         let res = await adapter.submit(submitPayload);
 
-        const isRecoverableUncertainty = (r: { state?: string; errorCode?: string }) =>
-          r.state === 'needs_reconciliation' &&
-          ![
-            'FLOW_PROJECT_CHANGED', 'FLOW_TAB_UNREACHABLE', 'FLOW_SNAPSHOT_LOST',
-            'FLOW_HANDLE_MISSING', 'FLOW_BUSY_HANDLE_MISSING',
-          ].includes(r.errorCode || '');
         const isTransientPollTimeout = (r: { state?: string; errorCode?: string }) =>
           r.state === 'needs_reconciliation' &&
-          (r.errorCode === 'FLOW_POLL_TIMEOUT' || r.errorCode === 'FLOW_BRIDGE_TIMEOUT');
+          (['FLOW_POLL_TIMEOUT','FLOW_BRIDGE_TIMEOUT','FLOW_EXTENSION_CONTEXT_INVALIDATED','FLOW_EXTENSION_NOT_CONNECTED'].includes(r.errorCode||''));
 
         const deadline=Date.now()+Math.max(10,Math.min(900,cfg.timeoutSeconds||600))*1000;
         if (res.errorCode === 'FLOW_PROJECT_BUSY' && !hasValidFlowHandle(res.executionHandle)) {
@@ -330,7 +310,7 @@ export class WorkflowEngine {
           ) {
             if (isTransientPollTimeout(busyRes)) busyTimeoutRetries += 1;
             else busyTimeoutRetries = 0;
-            await new Promise(resolve => setTimeout(resolve, 5000));
+            await new Promise(resolve => setTimeout(resolve, 3000));
             const nextHandle = busyRes.executionHandle || res.executionHandle;
             if (!hasValidFlowHandle(nextHandle)) {
               throw new Error('FLOW_BUSY_HANDLE_MISSING: Flow lost the active task result handle while it was being reconciled. Inspect the Flow tab before retrying.');
@@ -350,7 +330,7 @@ export class WorkflowEngine {
           }
         }
         if (
-          (res.state === 'running' || isRecoverableUncertainty(res)) &&
+          (res.state === 'running' || isTransientPollTimeout(res)) &&
           !hasValidFlowHandle(res.executionHandle)
         ) {
           const recovered = await recoverFlowExecutionHandle(adapter, submitPayload);
@@ -367,14 +347,9 @@ export class WorkflowEngine {
             };
           }
         }
-        // A bridge timeout or a missing submit acknowledgement does not mean
-        // Flow rejected the request. Keep the same task running while the Flow
-        // tab repairs its draft or finishes generation; never submit it again.
-        const shouldPoll = (r: any) =>
-          r.state === 'running' ||
-          (isRecoverableUncertainty(r) && hasValidFlowHandle(r.executionHandle));
+        let pollTimeoutRetries = 0;
         while (
-          shouldPoll(res) &&
+          (res.state === 'running' || (isTransientPollTimeout(res) && pollTimeoutRetries < 5)) &&
           Date.now() < deadline
         ) {
           if (!hasValidFlowHandle(res.executionHandle)) {
@@ -387,7 +362,9 @@ export class WorkflowEngine {
             };
             break;
           }
-          await new Promise(resolve=>setTimeout(resolve,5000));
+          if (isTransientPollTimeout(res)) pollTimeoutRetries += 1;
+          else pollTimeoutRetries = 0;
+          await new Promise(resolve=>setTimeout(resolve,3000));
           res=await adapter.getJobStatus(res.executionHandle);
         }
         if (!res.success || res.state!=='completed' || !res.outputs || res.outputs.length === 0) {
@@ -406,8 +383,14 @@ export class WorkflowEngine {
             `FLOW_INVALID_OUTPUT: expected image/* or video/* output, got mime=${firstOutput?.mimeType || 'unknown'}`
           );
         }
-        await saveNodeVideo(saveTarget, firstOutput.url, `Flow_${cfg.nodeId || 'video'}_${Date.now()}`);
-        return firstOutput.url;
+        {
+          return {
+            url: firstOutput.url,
+            mimeType: firstOutput.mimeType || ((cfg.mediaType||'Image')==='Video'?'video/mp4':'image/png'),
+            executionHandle: res.executionHandle,
+          };
+        }
+
       }
 
       // 2. ChatGPT Node
@@ -425,6 +408,13 @@ export class WorkflowEngine {
         });
         if (!res.success || !res.outputs || res.outputs.length === 0) {
           throw new Error(res.error || res.userActionPrompt || 'ChatGPT generation did not return valid outputs.');
+        }
+        if (cfg.a1Product?.jobId && (cfg.mediaType || 'Video') === 'Video') {
+          return {
+            url: res.outputs[0].url,
+            mimeType: res.outputs[0].mimeType || 'video/mp4',
+            executionHandle: res.executionHandle,
+          };
         }
         return res.outputs[0].url;
       }
@@ -508,7 +498,7 @@ export class WorkflowEngine {
               ctx.onNodeUpdate?.(cfg.nodeId || 'muse', 'running', undefined, undefined, `Muse đang xử lý: ${museStage.replace(/_/g, ' ')}`);
             }
           }
-          await new Promise(resolve => setTimeout(resolve, 5000));
+          await new Promise(resolve => setTimeout(resolve, isTransientMuseReconnect(res) ? 5000 : 3000));
           res = await adapter.getJobStatus(res.executionHandle);
         }
         if (!res.success || res.state !== 'completed' || !res.outputs || res.outputs.length === 0) {
@@ -516,7 +506,6 @@ export class WorkflowEngine {
           const codePrefix = res.errorCode ? `${res.errorCode}: ` : '';
           throw new Error(`[${res.stage || 'poll'}] ${codePrefix}${detail}`);
         }
-        await saveNodeVideo(saveTarget, res.outputs[0].url, `Muse_${cfg.nodeId || 'video'}_${Date.now()}`);
         return res.outputs[0].url;
       }
 
@@ -614,6 +603,11 @@ export class WorkflowEngine {
 
       // 9. Reference Media Node
       case 'reference_media': {
+        if (cfg.mediaId) {
+          const stored = await db.media.get(String(cfg.mediaId));
+          if (!stored?.data) throw new Error('The selected start image is missing from this browser. Replace it again before running the workflow.');
+          return await storedBlobToDataUrl(stored.data);
+        }
         const media = cfg.mediaUrl || inputs.media;
         if (!media) throw new Error('Reference Media Node requires an image or video file.');
         return media;
@@ -771,6 +765,7 @@ export class WorkflowEngine {
         if (out === undefined) {
           throw new Error('Output Node: Received empty/undefined input from upstream nodes.');
         }
+        if (cfg.a1Product?.jobId && out && typeof out === 'object' && (out.url || out.outputUrl)) return out;
         return {
           output: out,
           timestamp: Date.now(),

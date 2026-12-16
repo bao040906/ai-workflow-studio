@@ -66,7 +66,22 @@ GOOGLE_SHEETS_SYNC_TOKEN=PASTE_THE_SAME_RANDOM_SECRET_HERE
 4. Bấm **Ghi catalog Ani vào Sheet** để ghi Ani. Để ghi Dragon, đồng bộ/import Dragon trước rồi bấm **Ghi Dragon vào Sheet** trong mục A1-01.
 5. Xác nhận ở tab `Sheet vận hành`: catalog được ghi từ hàng 5; script thêm các cột W:Y cho ID ổn định, tình trạng SKU và cờ có trong lần đồng bộ mới nhất. Tab `__A1_Catalog_Staging` được tạo ẩn để lưu các lô đang chạy.
 
-Luồng upsert giữ lựa chọn, trạng thái, job và đường dẫn đầu ra khi sản phẩm vẫn cùng `productKey`; SKU thiếu/trùng không được bật chọn. Nếu lần ghi bị ngắt trước khi commit, dữ liệu vận hành hiện tại vẫn được giữ. Khi đổi mã Apps Script sau này, vào **Deploy → Manage deployments → Edit → New version → Deploy** để cập nhật deployment hiện tại.
+## 7. Chạy A1-04 với các sản phẩm đã chọn
+
+Sau khi cập nhật `mcp-server/google-sheets-catalog.gs`, dán toàn bộ phiên bản mới vào Apps Script và triển khai **New version** của Web App. Khởi động lại bridge để nạp các route `/catalog/sheet/selected`, `/ack` và `/fail`.
+
+1. Trong `Sheet vận hành`, tick cột **Chọn** cho tối đa 25 dòng đang ở trạng thái `READY` hoặc `IMAGE_UPDATE_REQUIRED`; chỉ dòng có SKU duy nhất và ảnh HTTPS trong snapshot mới nhất mới được gửi.
+2. Mở AI Workflow Studio → Settings → Agent 1 · A1-04. Chọn Flow hoặc Muse, kiểm tra prompt version/template rồi bấm **Chạy các dòng được chọn**.
+3. Extension tải từng ảnh, giới hạn 10 MiB, kiểm tra PNG/JPEG/WebP và lưu vào media store trước khi tạo đúng một job video cho SKU. Background ghi ledger job bền vững trong IndexedDB và dùng Job ID của Sheet làm ID hàng đợi; retry cùng job không tạo bản sao. Prompt template hỗ trợ `{{sku}}`, `{{product_name}}`, `{{product_url}}`.
+4. Sau khi hàng đợi xác nhận job, Sheet được cập nhật thành `QUEUED` và bỏ dấu chọn. Nếu phản hồi bị mất, dòng vẫn `SELECTED` với cùng Batch ID, Job ID và Idempotency key để chạy lại an toàn. Ảnh lỗi được chuyển thành `IMAGE_UPDATE_REQUIRED`; cập nhật URL ảnh rồi tick lại. Lượt mới cấp ID job mới vì lần trước chưa được gửi vào hàng đợi.
+
+A1-04 kết thúc ở bước hàng đợi nhận job; theo dõi ảnh/video và lỗi tạo trong tab **Tasks/History** của extension. Cột duyệt và URL video nháp trên Sheet hiện dành cho bước đồng bộ kết quả sau, không được đánh dấu hoàn tất chỉ vì job đã được xếp hàng.
+
+Mỗi lượt lấy tối đa 25 dòng để không vượt giới hạn bridge. Nếu còn các dòng được tick, bấm chạy lại để lấy lô tiếp theo.
+
+Nút **Ghi catalog** chỉ dùng snapshot đã lưu trong IndexedDB; nó không gọi Shopify để đọc catalog lần nữa. Cùng một snapshot có ID xác định, nên bấm ghi lại sau khi đã thành công sẽ được Apps Script bỏ qua. Bấm **Đồng bộ catalog Ani** chỉ khi muốn đọc thay đổi mới từ Shopify. Khi ghi, extension gom biến thể theo URL sản phẩm và chỉ chọn một biến thể đại diện có SKU/ảnh hợp lệ; Apps Script cũng tự gom trùng trước khi commit. Các dòng biến thể cũ chưa được chọn và chưa có job/video sẽ được xóa nội dung sau khi dòng sản phẩm đại diện đã ghi thành công; dòng có trạng thái xử lý được giữ lại.
+
+Luồng upsert giữ lựa chọn, trạng thái, job và đường dẫn đầu ra khi sản phẩm vẫn cùng SKU đại diện (`productKey`); SKU thiếu/trùng không được bật chọn. Nếu lần ghi bị ngắt trước khi commit, dữ liệu vận hành hiện tại vẫn được giữ. Sau khi cập nhật mã Apps Script, vào **Deploy → Manage deployments → Edit → New version → Deploy** để bật bước gom trùng và dọn các dòng biến thể cũ chưa xử lý.
 
 ## Xử lý lỗi thường gặp
 
@@ -75,5 +90,7 @@ Luồng upsert giữ lựa chọn, trạng thái, job và đường dẫn đầu
 - `CATALOG_SHEET_ID_NOT_CONFIGURED`: thiếu `A1_SHEET_ID` trong Script Properties.
 - `CATALOG_SHEET_TAB_NOT_FOUND`: `A1_SHEET_NAME` phải đúng chính tả `Sheet vận hành`.
 - `CATALOG_SHEET_HEADERS_MISMATCH`: hàng 4 từ A đến V khác tiêu đề schema của dự án.
+- `CATALOG_SHEET_BUSY`: Apps Script đang hoàn tất một lần ghi khác; yêu cầu sẽ chờ tối đa 60 giây. Nếu lần ghi vẫn bận, thử lại bằng cùng snapshot để tiếp tục staging an toàn.
+- `CATALOG_SHEET_FAILED`: extension giờ hiển thị chi tiết ngắn và mã lần chạy. Trong Apps Script → **Thực thi**, mở lần `doPost` tương ứng và tìm dòng log `A1_CATALOG_SHEET_ERROR` theo mã đó; log không chứa token hoặc nội dung catalog.
 - HTML đăng nhập hoặc lỗi quyền thay vì JSON: kiểm tra deployment là Web app, chạy dưới tài khoản của bạn, quyền truy cập cho phép bridge không đăng nhập Google, và URL `.env` là `/exec`.
 

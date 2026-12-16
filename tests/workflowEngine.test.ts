@@ -1,8 +1,39 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { WorkflowEngine } from '../src/workflows/engine';
 import { WorkflowDefinition } from '../src/workflows/types';
+import { providerRegistry } from '../src/providers/registry';
 
 describe('Workflow DAG Execution Engine', () => {
+  it('uses this browser’s active Flow tab for A1 branches without changing regular Flow targets', async () => {
+    const flow = providerRegistry.get('flow');
+    const submit = vi.spyOn(flow, 'submit').mockResolvedValue({
+      success: false, state: 'failed', errorCode: 'TEST_STOP', error: 'stop after checking target',
+    } as any);
+    const makeFlowWorkflow = (config: Record<string, any>): WorkflowDefinition => ({
+      id: 'wf_flow_target', name: 'Flow target test', description: '', version: 1,
+      execution: { flowProjectId: 'old-profile-project', flowTabId: 77 },
+      nodes: [{
+        id: 'flow', type: 'universal', position: { x: 0, y: 0 },
+        data: { label: 'Flow video', type: 'flow_generate', config: { useOwnPrompt: true, prompt: 'test', ...config } },
+      }],
+      edges: [],
+    });
+
+    try {
+      await WorkflowEngine.execute(makeFlowWorkflow({
+        projectId: 'stale-template-project', tabId: 123, a1Product: { jobId: 'a1-job' },
+      }));
+      expect(submit.mock.calls[0][0].options.projectId).toBeUndefined();
+      expect(submit.mock.calls[0][0].options.tabId).toBeUndefined();
+
+      await WorkflowEngine.execute(makeFlowWorkflow({ projectId: 'explicit-project', tabId: 124 }));
+      expect(submit.mock.calls[1][0].options.projectId).toBe('explicit-project');
+      expect(submit.mock.calls[1][0].options.tabId).toBe(124);
+    } finally {
+      submit.mockRestore();
+    }
+  });
+
   it('should detect cycles and throw descriptive error', () => {
     const cyclicWf: WorkflowDefinition = {
       id: 'wf_cycle',

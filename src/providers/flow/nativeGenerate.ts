@@ -1,25 +1,20 @@
-import {activateProviderTab} from '../activateProviderTab';
-import {isFlowExportToken} from './exportToken';
 /** User-opted-in experimental build only. Never accepts arbitrary debugger commands. */
 export function nativeFlowProjectUrl(senderUrl:string,projectId:string){
  if(new URL(senderUrl).origin!=='https://flow.google.com'||!/^[\w-]+$/.test(projectId))throw Error('FLOW_NATIVE_INVALID_TARGET');
  // sender.url can describe the document before a Flow SPA project transition.
- const accountPrefix=new URL(senderUrl).pathname.match(/^\/u\/\d+(?=\/)/)?.[0]||'';
- return 'https://flow.google.com'+accountPrefix+'/project/'+projectId;
+ return 'https://flow.google.com/project/'+projectId;
 }
-export function shouldRescueFlowSubmit(state:{promptPresent:boolean;submitReady:boolean;generationVisible:boolean;hasForm:boolean}){
- return state.promptPresent&&state.submitReady&&!state.generationVisible;
+export function shouldRescueFlowSubmit(state:{promptPresent:boolean;promptUnchanged:boolean;submitReady:boolean;generationVisible:boolean;newTileVisible:boolean;hasForm:boolean}){
+ return state.promptPresent&&state.promptUnchanged&&state.submitReady&&!state.generationVisible&&!state.newTileVisible;
 }
-export async function activateNativeFlowGenerate(tabId:number,expectedUrl:string,exportToken?:string,exportQuality='1080p'){
- if(!/^\d{3,4}p$/.test(exportQuality))throw Error('FLOW_EXPORT_INVALID_QUALITY');
- if(exportToken!==undefined&&!isFlowExportToken(exportToken))throw Error('FLOW_NATIVE_INVALID_EXPORT_TOKEN');
+export async function activateNativeFlowGenerate(tabId:number,expectedUrl:string,exportToken?:string,expectedPrompt?:string){
+ if(exportToken!==undefined&&!/^snap_[\w-]+$/.test(exportToken))throw Error('FLOW_NATIVE_INVALID_EXPORT_TOKEN');
  const expected=new URL(expectedUrl);
- if(expected.origin!=='https://flow.google.com'||!/^\/(?:u\/\d+\/)?project\/[\w-]+\/?$/.test(expected.pathname))throw Error('FLOW_NATIVE_INVALID_TARGET');
+ if(expected.origin!=='https://flow.google.com'||!/^\/project\/[\w-]+$/.test(expected.pathname))throw Error('FLOW_NATIVE_INVALID_TARGET');
  if(!await chrome.permissions.contains({permissions:['debugger']}))throw Error('FLOW_NATIVE_PERMISSION_REQUIRED');
  const tab=await chrome.tabs.get(tabId);
  if(!tab.url||new URL(tab.url).origin!==expected.origin||new URL(tab.url).pathname!==expected.pathname)throw Error('FLOW_PROJECT_CHANGED: before attach; expected '+expected.pathname+'; tab '+(tab.url?new URL(tab.url).pathname:'unavailable'));
- await activateProviderTab(tabId,'flow',expected.pathname.split('/').pop());
- const readPoint=async()=>{const results=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',args:[exportToken||null,exportQuality],func:(token:string|null,quality:string)=>{
+ const readPoint=async()=>{const results=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',args:[exportToken||null,expectedPrompt||null],func:(token:string|null,expected:string|null)=>{
   try{
    const composer=document.querySelector<HTMLElement>('flow-base-prompt-box');
    const hasLayout=document.documentElement.getClientRects().length>0;
@@ -28,7 +23,7 @@ export async function activateNativeFlowGenerate(tabId:number,expectedUrl:string
    const isGenerate=(e:HTMLButtonElement)=>e.classList.contains('generate-icon-button')||[e.getAttribute('aria-label'),e.title,e.innerText].some(value=>/^(generate|generate video|create|create video|tạo|tạo video|bắt đầu tạo)$/i.test((value||'').trim()));
    const exportTile=token?Array.from(document.querySelectorAll('flow-grid-tile-container')).find(t=>t.getAttribute('data-aiws-export')===token):null;
    if(token&&(!exportTile||exportTile.querySelector('flow-pending-tile')))throw Error('FLOW_VIDEO_NOT_READY');
-   const button=token?Array.from(document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')).find(e=>(e.textContent||'').trim().match(/^\d{3,4}p\b/)?.[0]===quality&&e.getAttribute('aria-disabled')!=='true'&&!e.disabled&&visible(e)):[...flowButtons.filter(isGenerate),...flowButtons.filter(e=>e.type==='submit'&&!isGenerate(e))].find(e=>visible(e)&&!e.disabled&&e.getAttribute('aria-disabled')!=='true');
+   const button=token?Array.from(document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')).find(e=>/^1080p/.test((e.textContent||'').trim())&&e.getAttribute('aria-disabled')!=='true'&&!e.disabled&&visible(e)):[...flowButtons.filter(isGenerate),...flowButtons.filter(e=>e.type==='submit'&&!isGenerate(e))].find(e=>visible(e)&&!e.disabled&&e.getAttribute('aria-disabled')!=='true');
    if(!button)throw Error(token?'FLOW_1080P_OPTION_NOT_VISIBLE':'FLOW_GENERATE_NOT_READY');
    if(button.disabled)throw Error(token?'FLOW_1080P_UNAVAILABLE':'FLOW_GENERATE_NOT_READY');
    if(button.getAttribute('aria-disabled')==='true')throw Error('FLOW_1080P_UNAVAILABLE');
@@ -50,7 +45,15 @@ export async function activateNativeFlowGenerate(tabId:number,expectedUrl:string
      const ownComposerWrapper=!token&&!!composer&&composer.contains(button)&&
        (hit===composer||(!!hit&&composer.contains(hit)&&hit.contains(button)));
      const ownComposerPane=!token&&!!composer&&!!ownPane&&ownPane.contains(composer)&&hit===ownPane;
-     if(hit&&(button.contains(hit)||(hit===ownPane&&ownPane?.contains(button))||ownComposerWrapper||ownComposerPane)&&x>=0&&y>=0&&x<innerWidth&&y<innerHeight)return {x,y,projectPath:location.pathname};
+     if(hit&&(button.contains(hit)||(hit===ownPane&&ownPane?.contains(button))||ownComposerWrapper||ownComposerPane)&&x>=0&&y>=0&&x<innerWidth&&y<innerHeight){
+       const editor=composer?.querySelector<HTMLElement>('[contenteditable="true"][role="textbox"],textarea[aria-label*="prompt" i],textarea[placeholder*="prompt" i]');
+       const promptText=editor instanceof HTMLTextAreaElement?editor.value:editor?.innerText||'';
+       const normalize=(value:string)=>value.replace(/\s+/g,' ').trim().toLocaleLowerCase();
+       if(!token&&(!normalize(promptText)||(expected&&normalize(promptText)!==normalize(expected))))throw Error('FLOW_PROMPT_NOT_VERIFIED');
+       const tiles=Array.from(document.querySelectorAll<HTMLElement>('flow-grid-tile-container'));
+       const tileSignature=tiles.map(tile=>`${tile.getAttribute('data-testid')||tile.getAttribute('aria-label')||''}:${(tile.textContent||'').replace(/\s+/g,' ').trim()}:${Array.from(tile.querySelectorAll<HTMLElement>('flow-image-tile img,flow-video-tile img,flow-video-tile video')).map(media=>media.getAttribute('src')||media.getAttribute('poster')||'').join(',')}`).join('|');
+       return {x,y,projectPath:location.pathname,promptText,tileCount:tiles.length,tileSignature,promptUnchanged:expected?normalize(promptText)===normalize(expected):!!normalize(promptText)};
+     }
    }
    throw Error(token?'FLOW_1080P_CONTROL_OBSCURED':'FLOW_GENERATE_OBSCURED');
   }catch(error){return {error:error instanceof Error?error.message:String(error),projectPath:location.pathname};}
@@ -108,54 +111,23 @@ export async function activateNativeFlowGenerate(tabId:number,expectedUrl:string
        if(active instanceof HTMLElement&&composer?.contains(active)&&active.isContentEditable)active.blur();
      }});
    }
-   await clickPoint(await readReadyPoint());
-   if(exportToken===undefined){
-     // A debugger click can reach the visible arrow yet leave Flow's draft
-     // untouched on UI builds where the send handler is attached to ngSubmit.
-     // Only rescue when the prompt is still present, the same send control is
-     // still enabled, and Flow has not exposed any visible generation state.
-     // This is one guarded fallback: requestSubmit for a real form, or the
-     // button's click handler for Flow builds whose submit button has no form.
-     await new Promise(resolve=>setTimeout(resolve,2000));
-     const [state]=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:()=>{
-       const composer=document.querySelector<HTMLElement>('flow-base-prompt-box');
-       const editor=composer?.querySelector<HTMLElement>('[contenteditable="true"][role="textbox"],textarea[aria-label*="prompt" i]');
-       const buttons=composer?Array.from(composer.querySelectorAll<HTMLButtonElement>('button')):[];
-       const isGenerate=(e:HTMLButtonElement)=>e.classList.contains('generate-icon-button')||[e.getAttribute('aria-label'),e.title,e.innerText].some(value=>/^(generate|generate video|create|create video|tạo|tạo video|bắt đầu tạo)$/i.test((value||'').trim()));
-       const button=[...buttons.filter(isGenerate),...buttons.filter(e=>e.type==='submit'&&!isGenerate(e))].find(e=>!e.hidden&&e.getAttribute('aria-hidden')!=='true'&&(e.getClientRects().length>0||!document.documentElement.getClientRects().length));
-       const prompt=editor instanceof HTMLTextAreaElement?editor.value.trim():editor?.innerText.trim()||'';
-       const generationVisible=!!document.querySelector('flow-pending-tile,[role="progressbar"]')||/generating|đang tạo|creating/i.test(composer?.innerText||'');
-       return {promptPresent:!!prompt,submitReady:!!button&&!button.disabled&&button.getAttribute('aria-disabled')!=='true',generationVisible,hasForm:!!button?.form};
-     }});
-     if(state?.result&&shouldRescueFlowSubmit(state.result)){
-       const [fallback]=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:()=>{
-         const composer=document.querySelector<HTMLElement>('flow-base-prompt-box');
-         const editor=composer?.querySelector<HTMLElement>('[contenteditable="true"][role="textbox"],textarea[aria-label*="prompt" i]');
-         const buttons=composer?Array.from(composer.querySelectorAll<HTMLButtonElement>('button')):[];
-         const isGenerate=(e:HTMLButtonElement)=>e.classList.contains('generate-icon-button')||[e.getAttribute('aria-label'),e.title,e.innerText].some(value=>/^(generate|generate video|create|create video|tạo|tạo video|bắt đầu tạo)$/i.test((value||'').trim()));
-         const button=[...buttons.filter(isGenerate),...buttons.filter(e=>e.type==='submit'&&!isGenerate(e))].find(e=>!e.hidden&&e.getAttribute('aria-hidden')!=='true'&&(e.getClientRects().length>0||!document.documentElement.getClientRects().length));
-         const prompt=editor instanceof HTMLTextAreaElement?editor.value.trim():editor?.innerText.trim()||'';
-         const generationVisible=!!document.querySelector('flow-pending-tile,[role="progressbar"]')||/generating|đang tạo|creating/i.test(composer?.innerText||'');
-         if(prompt&&button&&!button.disabled&&button.getAttribute('aria-disabled')!=='true'&&!generationVisible){
-           if(button.form)button.form.requestSubmit(button);
-           else button.click();
-           return true;
-         }
-         return false;
-       }});
-       if(fallback?.result)console.info('[AI Workflow Studio] Flow draft persisted after native click; dispatched one guarded submit fallback');
-     }
-   }
+ const clickTarget=await readReadyPoint();
+ if(exportToken===undefined&&(!(clickTarget as any).promptText?.trim()||(clickTarget as any).promptUnchanged!==true))throw Error('FLOW_PROMPT_NOT_VERIFIED: refusing Generate before the full prompt is present');
+ const baselineTileCount=(clickTarget as any).tileCount||0;
+ const baselineTileSignature=String((clickTarget as any).tileSignature||'');
+ const promptForAttempt=expectedPrompt||String((clickTarget as any).promptText||'');
+ await clickPoint(clickTarget);
+   // The content driver owns submission verification and the single retry.
    if(exportToken!==undefined){
-     const menuStillOpen=async()=>{await new Promise(r=>setTimeout(r,400));const [state]=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',args:[exportQuality],func:(quality:string)=>Array.from(document.querySelectorAll<HTMLElement>('[role=menuitem]')).some(e=>(e.textContent||'').trim().match(/^\d{3,4}p\b/)?.[0]===quality&&e.getClientRects().length>0)});return state?.result===true;};
+     const menuStillOpen=async()=>{await new Promise(r=>setTimeout(r,400));const [state]=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:()=>Array.from(document.querySelectorAll<HTMLElement>('[role=menuitem]')).some(e=>/^1080p/.test((e.textContent||'').trim())&&e.getClientRects().length>0)});return state?.result===true;};
      if(await menuStillOpen()){
        await clickPoint(await readReadyPoint());
        if(await menuStillOpen()){
          // Some Flow menu versions handle a DOM click even when the debugger
          // input only focuses the item. Keep the fallback bound to this tile.
-         await chrome.scripting.executeScript({target:{tabId},world:'MAIN',args:[exportToken,exportQuality],func:(token:string,quality:string)=>{
+         await chrome.scripting.executeScript({target:{tabId},world:'MAIN',args:[exportToken],func:(token:string)=>{
            if(!Array.from(document.querySelectorAll('flow-grid-tile-container')).some(e=>e.getAttribute('data-aiws-export')===token))return;
-           const item=Array.from(document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')).find(e=>(e.textContent||'').trim().match(/^\d{3,4}p\b/)?.[0]===quality&&e.getClientRects().length>0);
+           const item=Array.from(document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')).find(e=>/^1080p/.test((e.textContent||'').trim())&&e.getClientRects().length>0);
            if(item&&!item.disabled&&item.getAttribute('aria-disabled')!=='true')item.click();
          }});
          if(await menuStillOpen())throw Error('FLOW_1080P_CLICK_NOT_ACKNOWLEDGED');

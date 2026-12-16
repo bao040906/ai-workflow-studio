@@ -14,33 +14,13 @@ afterEach(() => {
   delete (window as any).__AIWS_BRIDGE_VERSION__;
 });
 
-it('passes the real project ID through hosted status and forwards Reset without submitting', async () => {
-  window.location.href = 'https://ai-workflow-studio-canvas.ngocjbaor-1619.chatgpt.site/canvas';
-  delete (globalThis as any).chrome;
-  new Function(bridgeMainCode)();
-  const messages: any[] = [];
-  vi.spyOn(window,'postMessage').mockImplementation((message:any) => {
-    if(message?.source!=='AIWS_CANVAS_REQUEST')return;
-    messages.push(message);
-    queueMicrotask(()=>window.dispatchEvent(new MessageEvent('message',{source:window,origin:location.origin,data:{source:'AIWS_EXTENSION_RESPONSE',requestId:message.requestId,response:{ready:true,authenticated:true,projectId:'new-project',tabId:44}}})));
-  });
-  const tabs = await (globalThis as any).chrome.tabs.query({url:'https://flow.google.com/*'});
-  expect(tabs[0]).toMatchObject({id:44,url:'https://flow.google.com/project/new-project'});
-  const status=await (globalThis as any).chrome.tabs.sendMessage(44,{action:'CHECK_STATUS'});
-  expect(status.projectId).toBe('new-project');
-  const reset=await new FlowAdapter().getStatus({rebind:true});
-  expect(reset).toMatchObject({tabId:44,projectId:'new-project'});
-  expect(messages.at(-1)).toMatchObject({action:'FLOW_WEB_STATUS',payload:{rebind:true}});
-  expect(messages.every(message=>message.action!=='FLOW_WEB_SUBMIT')).toBe(true);
-});
-
 it('activates on hosted Canvas origin, resists legacy /assets/bridge.js overwrite, and polls real flowTabId', async () => {
   window.location.href = 'https://ai-workflow-studio-canvas.ngocjbaor-1619.chatgpt.site/canvas';
   delete (globalThis as any).chrome;
 
   // 1. Run canvas-bridge-main.js at document_start
   new Function(bridgeMainCode)();
-  expect((globalThis as any).chrome?.tabs?.__aiwsBridgeVersion).toBe('1.6.107');
+  expect((globalThis as any).chrome?.tabs?.__aiwsBridgeVersion).toBe('1.6.56');
 
   // 2. Simulate legacy /assets/bridge.js overwriting globalThis.chrome
   Object.defineProperty(globalThis, 'chrome', {
@@ -52,7 +32,7 @@ it('activates on hosted Canvas origin, resists legacy /assets/bridge.js overwrit
 
   // Trigger DOMContentLoaded as HTML parsing finishes
   document.dispatchEvent(new Event('DOMContentLoaded'));
-  expect((globalThis as any).chrome.tabs.__aiwsBridgeVersion).toBe('1.6.107');
+  expect((globalThis as any).chrome.tabs.__aiwsBridgeVersion).toBe('1.6.56');
 
   // 3. Verify POLL_FLOW_RESULT with real numeric tabId=17 (not virtualFlowTabId) routes to FLOW_WEB_POLL
   const postedRequests: any[] = [];
@@ -68,9 +48,7 @@ it('activates on hosted Canvas origin, resists legacy /assets/bridge.js overwrit
             data: {
               source: 'AIWS_EXTENSION_RESPONSE',
               requestId: msg.requestId,
-              response: msg.action === 'FLOW_WEB_READ_IMAGE'
-                ? { success: true, dataUrl: 'data:image/png;base64,aW1hZ2U=' }
-                : { success: true, state: 'completed', outputs: [{ id: 'out-1', url: 'https://flow.google.com/asb/done', mimeType: 'image/png' }] },
+              response: { success: true, state: 'completed', outputs: [{ id: 'out-1', url: 'https://flow.google.com/asb/done', mimeType: 'image/png' }] },
             },
           })
         );
@@ -89,11 +67,6 @@ it('activates on hosted Canvas origin, resists legacy /assets/bridge.js overwrit
   expect(postedRequests[0].action).toBe('FLOW_WEB_POLL');
   expect(postedRequests[0].payload.tabId).toBe(17);
   expect(pollRes.state).toBe('completed');
-
-  const preview = await new FlowAdapter().getImageDataUrl('https://flow.google.com/asb/done');
-  expect(preview).toBe('data:image/png;base64,aW1hZ2U=');
-  expect(postedRequests[1].action).toBe('FLOW_WEB_READ_IMAGE');
-  expect(postedRequests[1].payload.url).toBe('https://flow.google.com/asb/done');
 });
 
 it('canvas-bridge-content retries once on sleeping service worker and reports invalidated context clearly', async () => {

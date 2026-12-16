@@ -1,7 +1,7 @@
 import {it,expect,vi} from 'vitest';
 import {manicureBranch} from '../src/workflows/manicureBranch';
 import {duplicateNodes,layoutNodes,validateWorkflow} from '../src/workflows/canvasModel';
-import {toWorkflowReference,WorkflowEngine} from '../src/workflows/engine';
+import {WorkflowEngine} from '../src/workflows/engine';
 it('duplicates a downstream branch with remapped internal edges and cleared execution state',()=>{
  const wf=manicureBranch();const copy=duplicateNodes(wf,['design'],true);const added=copy.nodes.slice(wf.nodes.length);
  expect(added.map(n=>n.data.type)).toEqual(['flow_generate','flow_generate','flow_generate','output']);
@@ -11,6 +11,15 @@ it('duplicates a downstream branch with remapped internal edges and cleared exec
 it('lays out parents before children and rejects malformed import',()=>{
  const wf=layoutNodes(manicureBranch());expect(wf.nodes.find(n=>n.id==='before')!.position.x).toBeGreaterThan(wf.nodes.find(n=>n.id==='design')!.position.x);
  expect(()=>validateWorkflow({...wf,nodes:[...wf.nodes,wf.nodes[0]]})).toThrow('Invalid');
+});
+it('reports which Canvas node violates the workflow schema',()=>{
+ const wf=manicureBranch();
+ const unsupported=structuredClone(wf);unsupported.nodes[0].data.type='legacy_flow' as any;
+ expect(()=>validateWorkflow(unsupported)).toThrow('unsupported node type "legacy_flow"');
+ const badPosition=structuredClone(wf);badPosition.nodes[0].position.x=Number.NaN;
+ expect(()=>validateWorkflow(badPosition)).toThrow('position must contain finite x and y');
+ const duplicate=structuredClone(wf);duplicate.nodes[1].id=duplicate.nodes[0].id;
+ expect(()=>validateWorkflow(duplicate)).toThrow('duplicate node id');
 });
 it('parallel scheduler waits for upstream dependencies and serializes Flow composers',async()=>{
  let active=0,max=0;const spy=vi.spyOn(WorkflowEngine,'executeNode').mockImplementation(async(data,inputs)=>{if(data.type==='flow_generate'){active++;max=Math.max(max,active);await new Promise(r=>setTimeout(r,5));active--;return inputs.prompt;}return data.config.text||inputs.input;});
@@ -23,11 +32,6 @@ it('stop-on-error prevents later nodes and provider calls are never automaticall
 it('multi-prompt splits only at explicit separator and retains order',async()=>{
  const result=await WorkflowEngine.executeNode({type:'text',label:'prompts',config:{text:'first\n---\nsecond',multiPrompt:true}},{},{slugMap:new Map(),results:new Map()} as any);
  expect(result).toEqual(['first','second']);
-});
-it('preserves Blob-backed image references and media URL aliases for Flow upload',()=>{
- const image=new Blob(['image bytes'],{type:'image/webp'});
- expect(toWorkflowReference({id:'local-ref',blob:image,name:'reference.webp'},0)).toEqual({id:'local-ref',type:'image',mimeType:'image/webp',name:'reference.webp',blob:image});
- expect(toWorkflowReference({mediaUrl:'https://example.com/nail.png'},2)).toEqual({id:'workflow-ref-2',type:'image',url:'https://example.com/nail.png'});
 });
 it('Mention reference filtering does not depend on whether prompt edge comes before media edge',async()=>{
  const wf=manicureBranch();wf.nodes.find(n=>n.id==='reference')!.data.slug='reference';wf.nodes.find(n=>n.id==='design')!.data.config.refMode='Mention';wf.nodes.find(n=>n.id==='designPrompt')!.data.config.text='use @reference';

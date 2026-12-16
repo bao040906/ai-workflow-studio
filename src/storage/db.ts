@@ -171,7 +171,8 @@ export class AppDatabase extends Dexie {
       pipeline_runs: 'id, &idempotencyKey, &activeProductKey, &jobId, productKey, sourceKey, sku, batchId, state, updatedAt',
     });
 
-    // Version 3 adds the normalized source catalog used by Agent 1 (Dragon/Ani).
+    // Version 3 stores the latest normalized catalog snapshot locally. Writing
+    // that snapshot to Sheets never needs to fetch Shopify again.
     this.version(3).stores({
       media: 'id, name, mimeType, createdAt, provenance.source',
       jobs: 'id, state, owner, createdAt, updatedAt',

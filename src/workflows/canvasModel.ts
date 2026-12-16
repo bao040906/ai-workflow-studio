@@ -40,6 +40,18 @@ export function layoutNodes(wf:WorkflowDefinition):WorkflowDefinition{
 }
 export function validateWorkflow(value:any):asserts value is WorkflowDefinition{
  if(!value||!Array.isArray(value.nodes)||!Array.isArray(value.edges))throw Error('Invalid workflow JSON');
- const ids=new Set<string>();for(const n of value.nodes){if(typeof n.id!=='string'||ids.has(n.id)||!CATALOG.some(c=>c.type===n.data?.type)||!Number.isFinite(n.position?.x)||!Number.isFinite(n.position?.y))throw Error('Invalid or unsupported node');ids.add(n.id);}
- for(const e of value.edges)if(!ids.has(e.source)||!ids.has(e.target))throw Error('Connection references missing node');
+ const ids=new Set<string>();for(const [index,n] of value.nodes.entries()){
+  const label=typeof n?.id==='string'&&n.id.trim()?`node "${n.id}"`:`node at index ${index}`;
+  if(!n||typeof n!=='object')throw Error(`Invalid Canvas ${label}: expected an object`);
+  if(typeof n.id!=='string'||!n.id.trim())throw Error(`Invalid Canvas ${label}: missing node id`);
+  if(ids.has(n.id))throw Error(`Invalid Canvas ${label}: duplicate node id`);
+  const type=n.data?.type;
+  if(!CATALOG.some(c=>c.type===type))throw Error(`Invalid Canvas ${label}: unsupported node type "${String(type??'')||'(missing)'}"`);
+  const x=n.position?.x,y=n.position?.y;
+  if(!Number.isFinite(x)||!Number.isFinite(y))throw Error(`Invalid Canvas ${label}: position must contain finite x and y (x=${String(x)}, y=${String(y)})`);
+  ids.add(n.id);
+ }
+ for(const [index,e] of value.edges.entries()){
+  if(!e||!ids.has(e.source)||!ids.has(e.target))throw Error(`Invalid Canvas connection at index ${index}: references a missing node`);
+ }
 }

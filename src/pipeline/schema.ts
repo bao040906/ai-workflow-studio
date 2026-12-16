@@ -2,7 +2,7 @@
 export const PIPELINE_STATES = [
   'SCANNED', 'READY', 'SELECTED', 'QUEUED', 'GENERATING', 'REVIEW', 'APPROVED',
   'WAITING_1080', 'DOWNLOADED_1080', 'LOGO_PROCESSING', 'LOGO_DONE', 'FINAL',
-  'RETRYABLE_ERROR', 'RECONCILIATION_REQUIRED', 'IMAGE_UPDATE_REQUIRED',
+  'REJECTED', 'RETRYABLE_ERROR', 'RECONCILIATION_REQUIRED', 'IMAGE_UPDATE_REQUIRED',
 ] as const;
 
 export type PipelineState = (typeof PIPELINE_STATES)[number];
@@ -13,7 +13,7 @@ export const PIPELINE_STATE_LABELS: Record<PipelineState, string> = {
   GENERATING: 'Đang tạo', REVIEW: 'Chờ duyệt', APPROVED: 'Đã duyệt',
   WAITING_1080: 'Chờ 1080p', DOWNLOADED_1080: 'Đã tải 1080p',
   LOGO_PROCESSING: 'Đang chèn logo', LOGO_DONE: 'Đã chèn logo', FINAL: 'Hoàn tất',
-  RETRYABLE_ERROR: 'Lỗi - thử lại an toàn', RECONCILIATION_REQUIRED: 'Cần đối soát',
+  REJECTED: 'Không duyệt', RETRYABLE_ERROR: 'Lỗi - thử lại an toàn', RECONCILIATION_REQUIRED: 'Cần đối soát',
   IMAGE_UPDATE_REQUIRED: 'Cần cập nhật ảnh',
 };
 
@@ -23,13 +23,14 @@ export const PIPELINE_TRANSITIONS: Record<PipelineState, readonly PipelineState[
   SELECTED: ['QUEUED', 'READY', 'IMAGE_UPDATE_REQUIRED'],
   QUEUED: ['GENERATING', 'RETRYABLE_ERROR', 'RECONCILIATION_REQUIRED'],
   GENERATING: ['REVIEW', 'RETRYABLE_ERROR', 'RECONCILIATION_REQUIRED'],
-  REVIEW: ['APPROVED', 'QUEUED', 'IMAGE_UPDATE_REQUIRED'],
+  REVIEW: ['APPROVED', 'REJECTED', 'QUEUED', 'IMAGE_UPDATE_REQUIRED'],
   APPROVED: ['WAITING_1080'],
   WAITING_1080: ['DOWNLOADED_1080', 'RETRYABLE_ERROR', 'RECONCILIATION_REQUIRED'],
   DOWNLOADED_1080: ['LOGO_PROCESSING', 'RETRYABLE_ERROR'],
   LOGO_PROCESSING: ['LOGO_DONE', 'RETRYABLE_ERROR', 'RECONCILIATION_REQUIRED'],
   LOGO_DONE: ['FINAL', 'RETRYABLE_ERROR'],
   FINAL: [],
+  REJECTED: [],
   RETRYABLE_ERROR: ['QUEUED', 'GENERATING', 'WAITING_1080', 'DOWNLOADED_1080', 'LOGO_PROCESSING', 'LOGO_DONE'],
   RECONCILIATION_REQUIRED: ['QUEUED', 'GENERATING', 'REVIEW', 'WAITING_1080', 'DOWNLOADED_1080', 'LOGO_PROCESSING', 'LOGO_DONE', 'FINAL'],
   IMAGE_UPDATE_REQUIRED: ['READY'],
@@ -60,6 +61,8 @@ export interface PipelineRun {
   batchId: string;
   jobId: string;
   idempotencyKey: string;
+  provider?: 'flow' | 'muse';
+  catalogItemId?: string;
   state: PipelineState;
   approvalState: ApprovalState;
   resumeState?: PipelineState;
@@ -67,6 +70,15 @@ export interface PipelineRun {
   imageUrl?: string;
   imageHash?: string;
   videoDraftUrl?: string;
+  /** Flow snapshot handle retained until A2 exports the approved 1080p file. */
+  executionHandle?: {
+    tabId: number;
+    projectId?: string;
+    jobId?: string;
+    itemId?: string;
+    resultIdentifier: string;
+    [key: string]: unknown;
+  };
   video1080Path?: string;
   outputDirectory?: string;
   finalPath?: string;
@@ -81,6 +93,11 @@ export interface CreatePipelineRunInput {
   source: string;
   sku: string;
   batchId: string;
+  provider?: 'flow' | 'muse';
+  catalogItemId?: string;
+  /** Stable IDs assigned by the Sheet so retries after a lost response reuse the same job. */
+  jobId?: string;
+  idempotencyKey?: string;
   state?: PipelineState;
   productUrl?: string;
   imageUrl?: string;
@@ -89,8 +106,8 @@ export interface CreatePipelineRunInput {
 }
 
 export type PipelineRunPatch = Partial<Pick<PipelineRun,
-  'approvalState' | 'productUrl' | 'imageUrl' | 'imageHash' | 'videoDraftUrl' |
-  'video1080Path' | 'outputDirectory' | 'finalPath' | 'promptVersion'>>;
+  'approvalState' | 'catalogItemId' | 'productUrl' | 'imageUrl' | 'imageHash' | 'videoDraftUrl' |
+  'executionHandle' | 'video1080Path' | 'outputDirectory' | 'finalPath' | 'promptVersion' | 'provider'>>;
 
 export function normalizeSourceKey(source: string): string {
   const value = source.normalize('NFKC').trim();

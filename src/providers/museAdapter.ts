@@ -1,7 +1,6 @@
 import { BaseAdapter } from './baseAdapter';
 import { ProviderCapabilities, ProviderJobRequest, ProviderJobResult } from '../domain/models';
 import { encodeFlowImage } from './flow/mediaTransport';
-import { reloadAndProbeTab } from './reloadAndProbeTab';
 
 export class MuseAdapter extends BaseAdapter {
   private static submitLanes = new Map<number, Promise<void>>();
@@ -129,6 +128,19 @@ export class MuseAdapter extends BaseAdapter {
     }
 
     const tabId = status.tabId;
+    if (typeof chrome.tabs?.update === 'function') {
+      try {
+        await chrome.tabs.update(tabId, { active: true });
+      } catch (activationError: any) {
+        return {
+          success: false,
+          state: 'needs_user_action',
+          errorCode: 'MUSE_TAB_ACTIVATION_FAILED',
+          stage: 'content-script',
+          error: `Could not activate the Muse thread tab: ${activationError?.message || activationError}`,
+        };
+      }
+    }
     if (typeof chrome.tabs?.get === 'function' && typeof chrome.tabs?.update === 'function') {
       try {
         const currentTab = await chrome.tabs.get(tabId);
@@ -247,90 +259,12 @@ export class MuseAdapter extends BaseAdapter {
           };
         }
       }
-      const submitPayload = {
-        ...request,
-        resultIdentifier: `muse_${request.jobId}_${request.itemId}`,
-        tabId,
-        refMedia: wireRefs,
-      };
-      const recoverActiveMuseTask = async () => {
-        try {
-          const status = await chrome.tabs.sendMessage(tabId, { action: 'CHECK_MUSE_STATUS' });
-          const handle = status?.executionHandle;
-          return handle?.jobId === request.jobId && handle?.itemId === request.itemId
-            && handle?.resultIdentifier === submitPayload.resultIdentifier ? handle : undefined;
-        } catch {
-          return undefined;
-        }
-      };
-      let res: any;
-      try {
-        res = await chrome.tabs.sendMessage(tabId, {
-          action: 'SUBMIT_MUSE_PROMPT',
-          payload: submitPayload,
-        });
-      } catch (sendError: any) {
-        const recovered = await recoverActiveMuseTask();
-        if (recovered) return { success: true, state: 'running', executionHandle: recovered };
-        throw sendError;
-      }
-      if (res?.errorCode === 'MUSE_PROJECT_BUSY') {
-        const recovered = await recoverActiveMuseTask();
-        if (recovered) res = { success: true, state: 'running', executionHandle: recovered };
-      }
-      if (res?.errorCode === 'MUSE_SUBMISSION_NOT_ACCEPTED' && res?.state === 'needs_user_action' && !res?.executionHandle) {
-        try {
-          await reloadAndProbeTab(tabId, {
-            action: 'CHECK_MUSE_STATUS',
-            allowedUrl: /^https:\/\/(?:[^/]+\.)?muse\.ai\//i,
-            label: 'MUSE',
-            ready: (probe) => !!probe?.ready && !!probe?.authenticated,
-          });
-          res = await chrome.tabs.sendMessage(tabId, {
-            action: 'SUBMIT_MUSE_PROMPT',
-            payload: { ...submitPayload, retryAfterVerifiedNotAccepted: true },
-          });
-        } catch (retryError: any) {
-          return {
-            success: false,
-            state: 'needs_user_action',
-            errorCode: 'MUSE_SUBMISSION_RETRY_RELOAD_FAILED',
-            stage: 'submit',
-            error: `Muse proved the first click was not accepted, but reload/retry could not proceed: ${retryError?.message || retryError}`,
-            userActionPrompt: 'Check that the same Muse thread is open and signed in, then run this node again.',
-          };
-        }
-        if (res?.errorCode === 'MUSE_SUBMISSION_NOT_ACCEPTED') {
-          return {
-            success: false,
-            state: 'needs_user_action',
-            errorCode: 'MUSE_SUBMISSION_NOT_ACCEPTED_AFTER_RELOAD',
-            stage: 'submit',
-            error: res.error || 'Muse did not accept the command after one reload and retry.',
-            userActionPrompt: 'The command was retried once after reload and is still not accepted. Inspect the Muse composer and connection.',
-          };
-        }
-      }
-      // A reference readback failure is safe to retry only when the content script
-      // confirms it happened before the send control was clicked. Never repeat an
-      // ambiguous/accepted submission, which could create a duplicate Muse task.
-      if (
-        res?.errorCode === 'MUSE_REFERENCE_ATTACH_READBACK_MISMATCH' &&
-        res?.state === 'needs_user_action' &&
-        !res?.executionHandle
-      ) {
-        await new Promise((resolve) => setTimeout(resolve, 5000));
-        res = await chrome.tabs.sendMessage(tabId, {
-          action: 'SUBMIT_MUSE_PROMPT',
-          payload: { ...submitPayload, retryAfterReadback: true },
-        });
-      }
+      const res = await chrome.tabs.sendMessage(tabId, {
+        action: 'SUBMIT_MUSE_PROMPT',
+        payload: { ...request, tabId, refMedia: wireRefs },
+      });
       if (res?.success && res?.executionHandle) {
         return { success: true, state: 'running', executionHandle: res.executionHandle, outputs: res.outputs };
-      }
-      if (res?.success) {
-        const recovered = await recoverActiveMuseTask();
-        if (recovered) return { success: true, state: 'running', executionHandle: recovered, outputs: res.outputs };
       }
       return {
         success: false,

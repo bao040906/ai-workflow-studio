@@ -11,6 +11,31 @@ it('preserves content script connection diagnostics instead of falsely blaming l
 it('distinguishes a localhost preview from the installed extension runtime',async()=>{
  vi.stubGlobal('chrome',{});try{expect((await new FlowAdapter().getStatus()).errorCode).toBe('FLOW_RUNTIME_UNAVAILABLE');}finally{vi.unstubAllGlobals();}
 });
+it('gets hosted Canvas Flow status through the injected message bridge without an extension ID URL parameter',async()=>{
+ const origin='https://ai-workflow-studio-canvas.ngocjbaor-1619.chatgpt.site';
+ const listeners=new Set<(event:any)=>void>();
+ let posted:any;
+ const fakeWindow:any={
+  location:{origin},
+  addEventListener:(type:string,listener:(event:any)=>void)=>{if(type==='message')listeners.add(listener);},
+  removeEventListener:(type:string,listener:(event:any)=>void)=>{if(type==='message')listeners.delete(listener);},
+  postMessage:(message:any)=>{
+   posted=message;
+   queueMicrotask(()=>listeners.forEach(listener=>listener({source:fakeWindow,origin,data:{
+    source:'AIWS_EXTENSION_RESPONSE',requestId:message.requestId,response:{ready:true,authenticated:true,tabId:17},
+   }})));
+  },
+ };
+ vi.stubGlobal('window',fakeWindow);
+ vi.stubGlobal('location',{origin,search:''});
+ vi.stubGlobal('chrome',{tabs:{query:vi.fn()}});
+ try{
+  const status=await new FlowAdapter().getStatus();
+  expect(status.ready).toBe(true);
+  expect(status.authenticated).toBe(true);
+  expect(posted).toMatchObject({source:'AIWS_CANVAS_REQUEST',action:'FLOW_WEB_STATUS',payload:undefined});
+ }finally{vi.unstubAllGlobals();}
+});
 it('reconnects a missing receiver once without submitting generation',async()=>{
  const send=vi.fn().mockRejectedValueOnce(Error('Could not establish connection. Receiving end does not exist.')).mockResolvedValue({projectId:'p',editorPresent:true});
  const inject=vi.fn().mockResolvedValue([]);
@@ -33,37 +58,16 @@ it('preserves uncertain submission instead of falling through to tab not found',
  try{const result=await new FlowAdapter().submit({jobId:'j',itemId:'i',prompt:'test',mediaType:'Image',model:'current-image'});expect(result.state).toBe('needs_reconciliation');expect(result.errorCode).toBe('FLOW_SUBMISSION_UNCERTAIN');expect(result.error).toContain('submission acknowledgement');expect(send).toHaveBeenCalledTimes(2);}finally{vi.unstubAllGlobals();}
 });
 
-it('reloads and retries one Flow submission only after confirmed non-acceptance',async()=>{
- const handle={tabId:17,projectId:'p',jobId:'j',itemId:'i',resultIdentifier:'flow_j_i'};
- const send=vi.fn(async(_id:number,message:any)=>{
-  if(message.action==='CHECK_STATUS')return {projectId:'p',editorPresent:true};
-  if(send.mock.calls.filter(([,m])=>m.action==='SUBMIT_FLOW_PROMPT').length===1)return {success:false,state:'needs_user_action',errorCode:'FLOW_SUBMISSION_NOT_ACCEPTED',error:'unchanged draft'};
-  return {success:true,state:'running',executionHandle:handle};
- });
- const tab={id:17,url:'https://flow.google.com/project/p',status:'complete',active:true};
- const reload=vi.fn().mockResolvedValue(undefined);
- vi.stubGlobal('chrome',{tabs:{query:vi.fn().mockResolvedValue([tab]),get:vi.fn().mockResolvedValue(tab),reload,sendMessage:send}});
- try{
-  const result=await new FlowAdapter().submit({jobId:'j',itemId:'i',prompt:'test',mediaType:'Image',model:'current-image'});
-  expect(result).toMatchObject({success:true,state:'running',executionHandle:handle});
-  expect(reload).toHaveBeenCalledTimes(1);
-  expect(send.mock.calls.filter(([,m])=>m.action==='SUBMIT_FLOW_PROMPT')).toHaveLength(2);
- }finally{vi.unstubAllGlobals();}
-});
-
-it('defers external reference fetching until the Flow picker is ready',async()=>{
+it('reports stage and errorCode for normalize/picker errors without wrapping as Failed to fetch',async()=>{
  const fetchSpy=vi.fn(async()=>{throw TypeError('Failed to fetch');});
  vi.stubGlobal('fetch',fetchSpy);
- const send=vi.fn().mockResolvedValueOnce({projectId:'p',editorPresent:true}).mockResolvedValueOnce({success:false,state:'needs_user_action',errorCode:'FLOW_REFERENCE_FETCH_FAILED',error:'FLOW_REFERENCE_FETCH_FAILED: Failed to fetch'});
- vi.stubGlobal('chrome',{tabs:{query:vi.fn().mockResolvedValue([{id:17}]),sendMessage:send}});
+ vi.stubGlobal('chrome',{tabs:{query:vi.fn().mockResolvedValue([{id:17}]),sendMessage:vi.fn().mockResolvedValueOnce({projectId:'p',editorPresent:true})}});
  try{
   const result=await new FlowAdapter().submit({jobId:'j',itemId:'i',prompt:'test',mediaType:'Image',model:'current-image',refMedia:[{id:'ext',type:'image',url:'https://cdn.example.com/missing.png'}]});
-  expect(fetchSpy).not.toHaveBeenCalled();
-  expect(send.mock.calls[1][1].payload.refMedia[0].url).toBe('https://cdn.example.com/missing.png');
   expect(result.success).toBe(false);
   expect(result.stage).toBe('normalize');
-  expect(result.errorCode).toBe('FLOW_REFERENCE_FETCH_FAILED');
-  expect(result.error).toContain('Failed to fetch');
+  expect(result.errorCode).toBe('FLOW_REFERENCE_NORMALIZE_FAILED');
+  expect(result.error).toContain('[normalize] Failed to fetch');
  }finally{vi.unstubAllGlobals();}
 });
 
@@ -84,34 +88,21 @@ it('passes Flow /asb/ reference to content script without calling fetch() and pr
  }finally{vi.unstubAllGlobals();}
 });
 
-it('recovers the submitted Flow handle from CHECK_STATUS without polling inside submit',async()=>{
+it('recovers the submitted Flow handle from CHECK_STATUS before polling when submit ack omits it',async()=>{
  const recovered={tabId:17,projectId:'p',jobId:'j',itemId:'i',resultIdentifier:'snap_recovered'};
  const send=vi.fn()
   .mockResolvedValueOnce({projectId:'p',editorPresent:true})
   .mockResolvedValueOnce({success:true,state:'running'})
-  .mockResolvedValueOnce({projectId:'p',editorPresent:true,hasActiveTask:true,executionHandle:recovered});
+  .mockResolvedValueOnce({projectId:'p',editorPresent:true,hasActiveTask:true,executionHandle:recovered})
+  .mockResolvedValueOnce({success:true,state:'running'});
  vi.stubGlobal('chrome',{tabs:{query:vi.fn().mockResolvedValue([{id:17}]),sendMessage:send}});
  try{
   const result=await new FlowAdapter().submit({jobId:'j',itemId:'i',prompt:'test',mediaType:'Image',model:'current-image'});
   expect(result.success).toBe(true);
   expect(result.state).toBe('running');
   expect(result.executionHandle).toMatchObject(recovered);
-  expect(send.mock.calls.map(c=>c[1].action)).toEqual(['CHECK_STATUS','SUBMIT_FLOW_PROMPT','CHECK_STATUS']);
- }finally{vi.unstubAllGlobals();}
-});
-
-it('returns the Flow handle without waiting for the generation result',async()=>{
- const handle={tabId:17,projectId:'p',jobId:'j',itemId:'i',resultIdentifier:'snap_1'};
- const send=vi.fn(async (_tabId:number,message:any)=>{
-  if(message.action==='CHECK_STATUS')return {projectId:'p',editorPresent:true};
-  if(message.action==='SUBMIT_FLOW_PROMPT')return {success:true,state:'running',executionHandle:handle};
-  if(message.action==='POLL_FLOW_RESULT')return new Promise(()=>{});
- });
- vi.stubGlobal('chrome',{tabs:{query:vi.fn().mockResolvedValue([{id:17}]),sendMessage:send}});
- try{
-  const result=await new FlowAdapter().submit({jobId:'j',itemId:'i',prompt:'test',mediaType:'Image',model:'current-image'});
-  expect(result).toMatchObject({success:true,state:'running',executionHandle:handle});
-  expect(send.mock.calls.map(c=>c[1].action)).toEqual(['CHECK_STATUS','SUBMIT_FLOW_PROMPT']);
+  expect(send.mock.calls.map(c=>c[1].action)).toEqual(['CHECK_STATUS','SUBMIT_FLOW_PROMPT','CHECK_STATUS','POLL_FLOW_RESULT']);
+  expect(send.mock.calls[3][1].payload.handle).toMatchObject(recovered);
  }finally{vi.unstubAllGlobals();}
 });
 
@@ -154,10 +145,25 @@ it('marks stale or closed Flow tab during polling as needs_reconciliation withou
 });
 
 it('handles bridge disconnect and delayed bridge timeout safely (needs_reconciliation on timeout)',async()=>{
- // 1. Bridge disconnected in Canvas web context (no chrome.tabs)
- vi.stubGlobal('chrome',{runtime:{sendMessage:vi.fn().mockRejectedValue(Error('FLOW_EXTENSION_NOT_CONNECTED: reload AI Workflow Studio'))}});
+ const origin='https://ai-workflow-studio-canvas.ngocjbaor-1619.chatgpt.site';
+ const listeners=new Set<(event:any)=>void>();
+ const fakeWindow:any={
+  location:{origin},
+  addEventListener:vi.fn((type:string,listener:(event:any)=>void)=>{if(type==='message')listeners.add(listener);}),
+  removeEventListener:vi.fn((type:string,listener:(event:any)=>void)=>{if(type==='message')listeners.delete(listener);}),
+  postMessage:vi.fn((message:any)=>{
+   if(message?.source!=='AIWS_CANVAS_REQUEST')return;
+   queueMicrotask(()=>listeners.forEach(listener=>listener({
+    source:fakeWindow,
+    origin,
+    data:{source:'AIWS_EXTENSION_RESPONSE',requestId:message.requestId,error:'FLOW_EXTENSION_NOT_CONNECTED: reload AI Workflow Studio'},
+   })));
+  }),
+ };
+ // Canvas communicates through the extension-injected page bridge; it must not depend on chrome.runtime.sendMessage or an extension ID in the URL.
+ vi.stubGlobal('window',fakeWindow);
  try{
-  vi.stubGlobal('location',{search:'?aiwsExtensionId=ext123'});
+  vi.stubGlobal('location',{origin,search:''});
   const disconnected=await new FlowAdapter().submit({jobId:'j',itemId:'i',prompt:'test',mediaType:'Image',model:'current-image'});
   expect(disconnected.success).toBe(false);
   expect(disconnected.state).toBe('needs_user_action');
@@ -166,15 +172,25 @@ it('handles bridge disconnect and delayed bridge timeout safely (needs_reconcili
  }finally{vi.unstubAllGlobals();}
 
  // 2. Bridge timeout during FLOW_WEB_SUBMIT must transition to needs_reconciliation (never auto-retry)
- vi.stubGlobal('chrome',{runtime:{sendMessage:vi.fn().mockRejectedValue(Error('FLOW_BRIDGE_TIMEOUT: Canvas bridge timed out'))}});
+ vi.useFakeTimers();
+ const timeoutListeners=new Set<(event:any)=>void>();
+ const timeoutWindow:any={
+  location:{origin},
+  addEventListener:vi.fn((type:string,listener:(event:any)=>void)=>{if(type==='message')timeoutListeners.add(listener);}),
+  removeEventListener:vi.fn((type:string,listener:(event:any)=>void)=>{if(type==='message')timeoutListeners.delete(listener);}),
+  postMessage:vi.fn(),
+ };
+ vi.stubGlobal('window',timeoutWindow);
  try{
-  vi.stubGlobal('location',{search:'?aiwsExtensionId=ext123'});
-  const timedOut=await new FlowAdapter().submit({jobId:'j',itemId:'i',prompt:'test',mediaType:'Image',model:'current-image'});
+  vi.stubGlobal('location',{origin,search:''});
+  const pending=new FlowAdapter().submit({jobId:'j',itemId:'i',prompt:'test',mediaType:'Image',model:'current-image'});
+  await vi.advanceTimersByTimeAsync(120_000);
+  const timedOut=await pending;
   expect(timedOut.success).toBe(false);
   expect(timedOut.state).toBe('needs_reconciliation');
   expect(timedOut.errorCode).toBe('FLOW_BRIDGE_TIMEOUT');
   expect(timedOut.stage).toBe('bridge');
- }finally{vi.unstubAllGlobals();}
+ }finally{vi.unstubAllGlobals();vi.useRealTimers();}
 });
 
 it('serializes 3 parallel Flow branch submissions on the same tab without mixing reference images or duplicating prompts',async()=>{
@@ -226,52 +242,6 @@ it('serializes 3 parallel Flow branch submissions on the same tab without mixing
  }finally{vi.unstubAllGlobals();}
 });
 
-it('keeps a Flow node running after submit uncertainty until the original task returns an image',async()=>{
- vi.useFakeTimers();
- const {WorkflowEngine}=await import('../src/workflows/engine');
- const {providerRegistry}=await import('../src/providers/registry');
- const adapter=providerRegistry.get('flow');
- const handle={tabId:17,projectId:'p1',jobId:'job',itemId:'item',resultIdentifier:'result'};
- const submit=vi.spyOn(adapter,'submit').mockResolvedValue({success:false,state:'needs_reconciliation',errorCode:'FLOW_BRIDGE_TIMEOUT',executionHandle:handle});
- const poll=vi.spyOn(adapter,'getJobStatus')
-  .mockResolvedValueOnce({success:false,state:'needs_reconciliation',errorCode:'FLOW_SUBMISSION_ACK_WITHOUT_RESULT',executionHandle:handle})
-  .mockResolvedValueOnce({success:true,state:'completed',outputs:[{id:'image',url:'https://flow.google.com/asb/new.png',mimeType:'image/png'}],executionHandle:handle});
- try{
-  const wf:any={id:'wf-uncertain',name:'Flow recovery',version:1,nodes:[{id:'n1',type:'universal',position:{x:0,y:0},data:{type:'flow_generate',label:'Flow',enabled:true,config:{prompt:'test',mediaType:'Image'}}}],edges:[]};
-  const statuses:Record<string,string>={};
-  const run=WorkflowEngine.execute(wf,(id,st)=>{statuses[id]=st;});
-  await vi.advanceTimersByTimeAsync(5000);
-  expect(statuses.n1).toBe('running');
-  await vi.advanceTimersByTimeAsync(5000);
-  await run;
-  expect(submit).toHaveBeenCalledTimes(1);
-  expect(poll).toHaveBeenCalledTimes(2);
-  expect(statuses.n1).toBe('completed');
- }finally{submit.mockRestore();poll.mockRestore();vi.useRealTimers();}
-});
-
-it('recovers the active Flow handle after a Canvas submit timeout without resending',async()=>{
- vi.useFakeTimers();
- const {WorkflowEngine}=await import('../src/workflows/engine');
- const {providerRegistry}=await import('../src/providers/registry');
- const adapter=providerRegistry.get('flow');
- const handle={tabId:17,projectId:'p1',resultIdentifier:'result'} as any;
- const submit=vi.spyOn(adapter,'submit').mockImplementation(async(req:any)=>{handle.jobId=req.jobId;handle.itemId=req.itemId;return {success:false,state:'needs_reconciliation',errorCode:'FLOW_BRIDGE_TIMEOUT'};});
- const status=vi.spyOn(adapter,'getStatus').mockImplementation(async()=>({ready:true,authenticated:true,executionHandle:handle} as any));
- const poll=vi.spyOn(adapter,'getJobStatus').mockResolvedValue({success:true,state:'completed',outputs:[{id:'image',url:'https://flow.google.com/asb/recovered.png',mimeType:'image/png'}],executionHandle:handle});
- try{
-  const wf:any={id:'wf-timeout',name:'Flow bridge timeout',version:1,nodes:[{id:'n1',type:'universal',position:{x:0,y:0},data:{type:'flow_generate',label:'Flow',enabled:true,config:{prompt:'test',mediaType:'Image'}}}],edges:[]};
-  const statuses:Record<string,string>={};
-  const run=WorkflowEngine.execute(wf,(id,st)=>{statuses[id]=st;});
-  await vi.advanceTimersByTimeAsync(5000);
-  await run;
-  expect(status).toHaveBeenCalledTimes(1);
-  expect(submit).toHaveBeenCalledTimes(1);
-  expect(poll).toHaveBeenCalledTimes(1);
-  expect(statuses.n1).toBe('completed');
- }finally{submit.mockRestore();status.mockRestore();poll.mockRestore();vi.useRealTimers();}
-});
-
 it('marks Flow node failed and skips downstream when output URL/MIME is invalid',async()=>{
  const {WorkflowEngine}=await import('../src/workflows/engine');
  const {providerRegistry}=await import('../src/providers/registry');
@@ -297,7 +267,6 @@ it('marks Flow node failed and skips downstream when output URL/MIME is invalid'
 });
 
 it('reconciles FLOW_PROJECT_BUSY by polling the prior handle and submits once when prior finishes',async()=>{
- vi.useFakeTimers();
  const {WorkflowEngine}=await import('../src/workflows/engine');
  const {providerRegistry}=await import('../src/providers/registry');
  const adapter=providerRegistry.get('flow');
@@ -316,14 +285,12 @@ it('reconciles FLOW_PROJECT_BUSY by polling the prior handle and submits once wh
    state:'completed',
    outputs:[{id:'out-1',url:'https://flow.google.com/asb/new-ok.png',mimeType:'image/png'}],
   });
- const pollSpy=vi.spyOn(adapter,'getJobStatus')
-  .mockResolvedValueOnce({success:true,state:'running',executionHandle:priorHandle})
-  .mockResolvedValueOnce({
+ const pollSpy=vi.spyOn(adapter,'getJobStatus').mockResolvedValueOnce({
   success:true,
   state:'completed',
   outputs:[{id:'prev-out',url:'https://flow.google.com/asb/prev.png',mimeType:'image/png'}],
   executionHandle:priorHandle,
-  });
+ });
  try{
   const wf:any={
    id:'wf-busy-ok',name:'Busy Reconcile OK',version:1,
@@ -331,18 +298,11 @@ it('reconciles FLOW_PROJECT_BUSY by polling the prior handle and submits once wh
    edges:[],
   };
   const statuses:Record<string,string>={};
-  const execution=WorkflowEngine.execute(wf,(id,st)=>{statuses[id]=st;});
-  await vi.advanceTimersByTimeAsync(0);
-  expect(pollSpy).toHaveBeenCalledTimes(1);
-  await vi.advanceTimersByTimeAsync(4999);
-  expect(pollSpy).toHaveBeenCalledTimes(1);
-  await vi.advanceTimersByTimeAsync(1);
-  await execution;
-  expect(pollSpy).toHaveBeenCalledTimes(2);
+  await WorkflowEngine.execute(wf,(id,st)=>{statuses[id]=st;});
   expect(pollSpy).toHaveBeenCalledWith(priorHandle);
   expect(submitSpy).toHaveBeenCalledTimes(2);
   expect(statuses.n1).toBe('completed');
- }finally{submitSpy.mockRestore();pollSpy.mockRestore();vi.useRealTimers();}
+ }finally{submitSpy.mockRestore();pollSpy.mockRestore();}
 });
 
 it('does not resubmit when FLOW_PROJECT_BUSY prior task remains needs_reconciliation',async()=>{
@@ -527,6 +487,7 @@ it('binds to target projectId tab even when another Flow project tab is active, 
      ?{id:202,active:true,url:'https://flow.google.com/project/682d3cfc-931e-4ff2-b125-96627be69812'}
      :{id:101,active:false,url:'https://flow.google.com/project/41f3e679-120a-48de-82c6-0f4fa9102af1'}
    ),
+   update:vi.fn().mockResolvedValue({id:101,active:true}),
    sendMessage:send,
   },
  });
@@ -538,6 +499,7 @@ it('binds to target projectId tab even when another Flow project tab is active, 
   });
   expect(ok.success).toBe(true);
   expect(ok.executionHandle?.tabId).toBe(101);
+  expect(chrome.tabs.update).toHaveBeenCalledWith(101,{active:true});
 
   const wrongTab=await adapter.submit({
    jobId:'j2',itemId:'i2',prompt:'p',mediaType:'Image',model:'current-image',
@@ -569,7 +531,6 @@ it('reuses completed upstream node output when running a single downstream node'
   await WorkflowEngine.execute(wf,undefined,{onlyNodeId:'vid1',reuseCompletedUpstream:true});
   expect(submitSpy).toHaveBeenCalledTimes(1);
   expect(submitSpy.mock.calls[0][0].mediaType).toBe('Video');
-  expect(submitSpy.mock.calls[0][0].options.autoDownload).toBe(false);
  }finally{submitSpy.mockRestore();}
 });
 

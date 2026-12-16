@@ -7,6 +7,18 @@ export interface FlowWireImage {
   existingName?: string;
 }
 
+/** Preserve the requested name when executeScript omits an async result.
+ * Callers must still wait until Flow commits the asset to its library. */
+export function normalizeFlowUploadResult(result: unknown, fallbackName: string): { name: string } {
+  const returnedName =
+    result && typeof result === 'object' && 'name' in result && typeof result.name === 'string'
+      ? result.name.trim()
+      : '';
+  const name = returnedName || String(fallbackName || '').trim();
+  if (!name) throw Error('FLOW_UPLOAD_RESULT_MISSING');
+  return { name };
+}
+
 export type FlowReferenceInput =
   | {
       id?: string;
@@ -66,6 +78,7 @@ function makeUploadFilename(id: string, rawName: string | undefined, mimeType: s
   const safeId = String(id || 'frame').replace(/[^a-z0-9_-]/gi, '_');
   const ext = mimeType === 'image/jpeg' ? 'jpg' : mimeType.split('/')[1] || 'png';
   const baseName = String(rawName || 'reference.' + ext).replace(/[^a-z0-9_.-]/gi, '_');
+  if (baseName.startsWith(`ai-studio-${safeId}-`)) return baseName;
   return `ai-studio-${safeId}-${crypto.randomUUID()}-${baseName}`;
 }
 
@@ -297,47 +310,6 @@ export async function encodeFlowImage(
   };
 }
 
-/**
- * Keep URL-backed media small while passing it from the extension worker to the
- * Flow tab. The worker fetches and validates the URL only when the Flow picker
- * is open, immediately before attaching the actual File. Sending a generated
- * filename/base64 pair through tab messaging caused Flow to search for a name
- * even when the page had never received the image bytes.
- */
-export async function prepareFlowImageForTab(
-  value: FlowReferenceInput,
-  id = 'frame',
-  ctx?: FlowTransportContext
-): Promise<FlowWireImage> {
-  const source =
-    typeof value === 'string'
-      ? { id, url: value }
-      : value instanceof Blob
-      ? undefined
-      : { ...value, id: value.id || id };
-
-  // Local reference nodes store the selected file as a data URL. Decode it
-  // before tab messaging so the upload has a unique, searchable filename even
-  // when the injected file-input callback returns no receipt.
-  if (source?.url && /^data:/i.test(source.url) && !source.blob) {
-    return encodeFlowImage(value, id, ctx);
-  }
-
-  if (source?.url && !source.blob) {
-    return {
-      id: source.id,
-      name: source.name || '',
-      mimeType: normalizeMime(source.mimeType) || 'image/png',
-      ...(source.existingName ? { existingName: source.existingName } : {}),
-      url: source.url,
-    };
-  }
-
-  // Blob-only references cannot cross Chrome tab messaging as a File. Convert
-  // them to validated bytes here; remote URLs stay deferred above.
-  return encodeFlowImage(value, id, ctx);
-}
-
 /** Read an existing Flow image from Flow's own page origin when it is absent from
  * the current project's library. The returned bytes are uploaded through the
  * ordinary file input; this does not call a private provider endpoint. */
@@ -364,10 +336,74 @@ export async function readFlowAsbImageInPage(url: string): Promise<{ base64: str
   return { base64: btoa(binary), mimeType };
 }
 
+export interface FlowFileAttachStatus {
+  id: string;
+  name: string;
+  state: 'waiting_input' | 'dispatched' | 'failed';
+  error?: string;
+}
+
+/** Read the synchronous upload handshake left by attachFlowFileInPage. */
+export function readFlowFileAttachStatusInPage(id: string, clear = false): FlowFileAttachStatus | null {
+  if (location.hostname !== 'flow.google.com') throw Error('FLOW_WRONG_ORIGIN');
+  const store = (window as any).__AIWS_FLOW_FILE_ATTACH__ as Record<string, FlowFileAttachStatus> | undefined;
+  const status = store?.[id] || null;
+  if (clear && store && status) delete store[id];
+  return status;
+}
+
+/** Resolve the exact visible Flow upload control for a trusted CDP pointer click. */
+export function getFlowUploadControlPointInPage(): { x: number; y: number; projectPath: string } {
+  if (location.hostname !== 'flow.google.com' || !/^\/project\/[\w-]+$/.test(location.pathname)) {
+    throw Error('FLOW_UPLOAD_INVALID_PROJECT');
+  }
+  const label = (el: Element) =>
+    (el.querySelector('.sidebar-footer-btn-text')?.textContent ||
+      el.querySelector('.upload-text')?.textContent ||
+      el.getAttribute('aria-label') ||
+      el.textContent ||
+      '')
+      .trim()
+      .replace(/\s+/g, ' ');
+  const buttons: HTMLButtonElement[] = [];
+  const scan = (root: ParentNode) => {
+    for (const el of Array.from(root.querySelectorAll<HTMLElement>('*'))) {
+      if (el instanceof HTMLButtonElement) buttons.push(el);
+      if (el.shadowRoot) scan(el.shadowRoot);
+    }
+  };
+  scan(document);
+  const visible = (el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+  };
+  const upload = buttons.find((button) =>
+    visible(button) &&
+    !button.disabled &&
+    /^(upload media|upload image|tải nội dung nghe nhìn lên)$/i.test(label(button))
+  );
+  if (!upload) throw Error('FLOW_UPLOAD_CONTROL_NOT_FOUND');
+  const rect = upload.getBoundingClientRect();
+  const x = rect.left + rect.width / 2;
+  const y = rect.top + rect.height / 2;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) {
+    throw Error('FLOW_UPLOAD_CONTROL_OUT_OF_VIEW');
+  }
+  const hit = document.elementFromPoint(x, y);
+  const root = upload.getRootNode();
+  const shadowHost = root instanceof ShadowRoot ? root.host : null;
+  if (!hit || (hit !== upload && !upload.contains(hit) && hit !== shadowHost)) {
+    throw Error('FLOW_UPLOAD_CONTROL_OBSCURED');
+  }
+  return { x, y, projectPath: location.pathname };
+}
+
 /** Runs only in Flow's page world, through the normal file input change handler.
- * Handles the detached <input type=file> used by upload buttons. Never calls provider APIs.
+ * Returns synchronously; the background polls the handshake instead of relying
+ * on Chromium to serialize a Promise returned from executeScript.
  */
-export async function attachFlowFileInPage(file: FlowWireImage): Promise<{ name: string }> {
+export function attachFlowFileInPage(file: FlowWireImage, requestId = ''): FlowFileAttachStatus {
   if (location.hostname !== 'flow.google.com') throw Error('FLOW_WRONG_ORIGIN');
   if (!file.base64 || !/^image\/(png|jpeg|webp)$/.test(file.mimeType)) throw Error('FLOW_INVALID_FILE');
   const binary = atob(file.base64);
@@ -375,55 +411,136 @@ export async function attachFlowFileInPage(file: FlowWireImage): Promise<{ name:
   const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
   const data = new DataTransfer();
   data.items.add(new File([bytes], file.name, { type: file.mimeType }));
+  const id = requestId || `local-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const store = ((window as any).__AIWS_FLOW_FILE_ATTACH__ ||= {}) as Record<string, FlowFileAttachStatus>;
+  store[id] = { id, name: file.name, state: 'waiting_input' };
   const label = (el: Element) =>
-    (el.querySelector('.sidebar-footer-btn-text, .upload-text')?.textContent || el.getAttribute('aria-label') || el.textContent || '')
+    (el.querySelector('.sidebar-footer-btn-text')?.textContent ||
+      el.querySelector('.upload-text')?.textContent ||
+      el.getAttribute('aria-label') ||
+      el.textContent ||
+      '')
       .trim()
       .replace(/\s+/g, ' ');
-  const upload = Array.from(document.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
-    !b.hidden && b.getAttribute('aria-hidden') !== 'true' &&
-    /^(upload media|upload image|tải nội dung nghe nhìn lên)$/i.test(label(b))
+  const buttons: HTMLButtonElement[] = [];
+  const existingInputs: HTMLInputElement[] = [];
+  const scan = (root: ParentNode) => {
+    for (const el of Array.from(root.querySelectorAll<HTMLElement>('*'))) {
+      if (el instanceof HTMLButtonElement) buttons.push(el);
+      if (el instanceof HTMLInputElement && el.type === 'file') existingInputs.push(el);
+      if (el.shadowRoot) scan(el.shadowRoot);
+    }
+  };
+  scan(document);
+  const visible = (el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return rect.width > 0 && rect.height > 0 && style.display !== 'none' && style.visibility !== 'hidden';
+  };
+  const upload = buttons.find((b) =>
+    visible(b) && /^(upload media|upload image|tải nội dung nghe nhìn lên)$/i.test(label(b))
   );
   if (!upload) throw Error('FLOW_UPLOAD_CONTROL_NOT_FOUND');
-  return new Promise((resolve, reject) => {
-    const proto = HTMLInputElement.prototype;
-    const descriptor = Object.getOwnPropertyDescriptor(proto, 'click');
-    const original = proto.click;
-    let finished = false;
-    const restore = () => {
-      clearTimeout(timer);
-      if (descriptor) Object.defineProperty(proto, 'click', descriptor);
-      else delete (proto as any).click;
-    };
-    const accept = (input: HTMLInputElement) => {
-      if (finished) return;
-      finished = true;
-      restore();
-      try {
-        input.files = data.files;
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-        resolve({ name: file.name });
-      } catch (e) {
-        reject(e);
-      }
-    };
-    const timer = setTimeout(() => {
-      if (!finished) {
-        finished = true;
-        restore();
-        reject(Error('FLOW_FILE_INPUT_NOT_CREATED'));
-      }
-    }, 5000);
-    proto.click = function () {
-      if (this.type === 'file' && !finished) accept(this);
-      else original.call(this);
-    };
-    try {
-      upload.click();
-    } catch (e) {
-      finished = true;
-      restore();
-      reject(e);
+  const proto = HTMLInputElement.prototype;
+  const clickDescriptor = Object.getOwnPropertyDescriptor(proto, 'click');
+  const originalClick = proto.click;
+  const showPickerDescriptor = Object.getOwnPropertyDescriptor(proto, 'showPicker');
+  const originalShowPicker = (proto as any).showPicker as ((this: HTMLInputElement) => void) | undefined;
+  const canPatchShowPicker = !!originalShowPicker &&
+    (!showPickerDescriptor || showPickerDescriptor.configurable || showPickerDescriptor.writable);
+  let showPickerPatched = false;
+  const documentProto = Document.prototype;
+  const createDescriptor = Object.getOwnPropertyDescriptor(documentProto, 'createElement');
+  const originalCreate = documentProto.createElement;
+  const boundInputs = new Map<HTMLInputElement, EventListener>();
+  let finished = false;
+  let timer: ReturnType<typeof setTimeout>;
+
+  const cleanup = () => {
+    clearTimeout(timer);
+    document.removeEventListener('click', onCapturedInputClick, true);
+    for (const [input, listener] of boundInputs) input.removeEventListener('click', listener, true);
+    if (clickDescriptor) Object.defineProperty(proto, 'click', clickDescriptor);
+    else delete (proto as any).click;
+    if (showPickerPatched) {
+      if (showPickerDescriptor) Object.defineProperty(proto, 'showPicker', showPickerDescriptor);
+      else delete (proto as any).showPicker;
     }
-  });
+    if (createDescriptor) Object.defineProperty(documentProto, 'createElement', createDescriptor);
+    else (documentProto as any).createElement = originalCreate;
+  };
+  const fail = (error: unknown) => {
+    if (finished) return;
+    finished = true;
+    store[id] = { id, name: file.name, state: 'failed', error: error instanceof Error ? error.message : String(error) };
+    cleanup();
+  };
+  const accept = (input: HTMLInputElement) => {
+    if (finished || input.type !== 'file') return;
+    try {
+      input.files = data.files;
+      input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
+      finished = true;
+      store[id] = { id, name: file.name, state: 'dispatched' };
+      cleanup();
+    } catch (error) {
+      fail(error);
+    }
+  };
+  const bindInput = (input: HTMLInputElement) => {
+    if (boundInputs.has(input)) return;
+    const listener: EventListener = (event) => {
+      if (input.type !== 'file' || finished) return;
+      event.preventDefault();
+      accept(input);
+    };
+    boundInputs.set(input, listener);
+    input.addEventListener('click', listener, true);
+  };
+  const onCapturedInputClick: EventListener = (event) => {
+    const input = event.target;
+    if (input instanceof HTMLInputElement && input.type === 'file' && !finished) {
+      event.preventDefault();
+      accept(input);
+    }
+  };
+
+  for (const input of existingInputs) bindInput(input);
+  // Flow creates its hidden file input only after a real click on the upload
+  // button. Once that input exists, use its normal change handler directly;
+  // calling the button again from an extension script cannot reopen the
+  // browser file picker because it has no transient user activation.
+  const reusableInput = existingInputs.find((input) => /\.(?:png|jpe?g|webp)(?:,|$)/i.test(input.accept));
+  document.addEventListener('click', onCapturedInputClick, true);
+  (documentProto as any).createElement = function (tagName: string, options?: ElementCreationOptions) {
+    const element = originalCreate.call(this, tagName, options as any);
+    if (String(tagName).toLowerCase() === 'input' && element instanceof HTMLInputElement) bindInput(element);
+    return element;
+  };
+  proto.click = function () {
+    if (this.type === 'file' && !finished) accept(this);
+    else originalClick.call(this);
+  };
+  if (canPatchShowPicker) {
+    Object.defineProperty(proto, 'showPicker', {
+      configurable: showPickerDescriptor?.configurable ?? true,
+      enumerable: showPickerDescriptor?.enumerable ?? false,
+      writable: showPickerDescriptor?.writable ?? true,
+      value: function () {
+      if (this.type === 'file' && !finished) accept(this);
+      else originalShowPicker.call(this);
+      },
+    });
+    showPickerPatched = true;
+  }
+  timer = setTimeout(() => fail(Error('FLOW_FILE_INPUT_NOT_CREATED')), 5000);
+  try {
+    if (reusableInput) accept(reusableInput);
+    else upload.click();
+  } catch (error) {
+    fail(error);
+    throw error;
+  }
+  return { ...store[id] };
 }

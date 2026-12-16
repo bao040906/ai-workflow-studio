@@ -1,8 +1,6 @@
-import { isFlowAsbUrl, prepareFlowImageForTab, readFlowAsbImageInPage } from './flow/mediaTransport';
+import { encodeFlowImage } from './flow/mediaTransport';
 import { BaseAdapter } from './baseAdapter';
 import { ProviderCapabilities, ProviderJobRequest, ProviderJobResult } from '../domain/models';
-import { reloadAndProbeTab } from './reloadAndProbeTab';
-import { activateProviderTab } from './activateProviderTab';
 
 export type FlowExecutionStage =
   | 'validate'
@@ -13,6 +11,18 @@ export type FlowExecutionStage =
   | 'submit';
 
 const SENSITIVE_KEY_RE = /^(base64|prompt|token|botToken|apiKey|authorization|secret|password)$/i;
+
+function flowProjectIdFromUrl(rawUrl?: string | null): string | undefined {
+  if (!rawUrl) return undefined;
+  try {
+    const url = new URL(rawUrl);
+    if (url.origin !== 'https://flow.google.com') return undefined;
+    const match = url.pathname.match(/(?:^|\/)project\/([a-zA-Z0-9_-]+)(?:\/|$)/i);
+    return match?.[1];
+  } catch {
+    return undefined;
+  }
+}
 
 export function sanitizeForLog(value: any, depth = 0): any {
   if (depth > 5 || value == null) return value;
@@ -59,7 +69,7 @@ function hasValidExecutionHandle(handle: any, tabId?: number): boolean {
 
 function classifyResponseStage(errorCode?: string, message?: string): FlowExecutionStage {
   const combined = `${errorCode || ''} ${message || ''}`;
-  if (/FLOW_LIBRARY_ASSET_NOT_FOUND|FLOW_UPLOAD_|FLOW_FILE_|FLOW_INPUT_|FLOW_FRAME_|FLOW_WRONG_REFERENCE_TYPE|FLOW_DRAFT_NOT_EMPTY|FLOW_CONTROL_NOT_FOUND|uploaded image|asset picker|asset search|reference loaded/i.test(combined)) {
+  if (/FLOW_LIBRARY_ASSET_NOT_FOUND|FLOW_UPLOAD_|FLOW_FILE_|FLOW_FRAME_|FLOW_WRONG_REFERENCE_TYPE|FLOW_DRAFT_NOT_EMPTY|FLOW_CONTROL_NOT_FOUND|uploaded image|asset picker|asset search|reference loaded/i.test(combined)) {
     return 'Flow picker';
   }
   if (/FLOW_REFERENCE_|FLOW_INVALID_FILE/i.test(combined)) {
@@ -75,48 +85,39 @@ function classifyResponseStage(errorCode?: string, message?: string): FlowExecut
 }
 
 export class FlowAdapter extends BaseAdapter {
-  private async webBridge(action: 'FLOW_WEB_STATUS' | 'FLOW_WEB_SUBMIT' | 'FLOW_WEB_POLL' | 'FLOW_WEB_READ_IMAGE', payload?: any): Promise<any> {
-    const query = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
-    const id = query.get('aiwsExtensionId') || (typeof localStorage !== 'undefined' ? localStorage.getItem('aiws.extensionId') : null);
-    if (query.get('aiwsExtensionId') && typeof localStorage !== 'undefined') localStorage.setItem('aiws.extensionId', id!);
-    if (!id || typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
-      throw Error('FLOW_RUNTIME_UNAVAILABLE: Canvas web chưa kết nối extension. Mở Canvas bằng nút trong AI Workflow Studio.');
-    }
-    return chrome.runtime.sendMessage(id, { action, payload });
+  private usesCanvasWebBridge(): boolean {
+    const origin = typeof location !== 'undefined' ? location.origin : '';
+    return origin === 'https://ai-workflow-studio-canvas.ngocjbaor-1619.chatgpt.site' ||
+      origin === 'http://127.0.0.1:5174';
   }
 
-  async getImageDataUrl(url: string, tabId?: number): Promise<string> {
-    if (!isFlowAsbUrl(url)) throw Error('FLOW_OUTPUT_INVALID_IMAGE_URL');
-    if (typeof chrome === 'undefined' || !chrome.scripting?.executeScript) {
-      const reply = typeof chrome !== 'undefined' && chrome.tabs?.sendMessage
-        ? await (chrome.tabs.sendMessage as (target: number | string, message: any) => Promise<any>)(tabId || 'aiws-hosted-flow-tab', { action: 'READ_FLOW_IMAGE', payload: { url, tabId } })
-        : await this.webBridge('FLOW_WEB_READ_IMAGE', { url, tabId });
-      if (!reply?.success || typeof reply.dataUrl !== 'string') throw Error(reply?.error || 'FLOW_OUTPUT_READ_FAILED');
-      return reply.dataUrl;
-    }
-    const targetTabId = tabId || (await this.getStatus()).tabId;
-    if (!targetTabId) throw Error('FLOW_OUTPUT_TAB_NOT_FOUND');
-    const [read] = await chrome.scripting.executeScript({
-      target: { tabId: targetTabId }, world: 'MAIN', func: readFlowAsbImageInPage, args: [url],
+  private async webBridge(action: 'FLOW_WEB_STATUS' | 'FLOW_WEB_SUBMIT' | 'FLOW_WEB_POLL', payload?: any): Promise<any> {
+    if (typeof window === 'undefined') throw Error('FLOW_RUNTIME_UNAVAILABLE');
+    const requestId = `flow-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    return new Promise((resolve, reject) => {
+      const timeoutMs = action === 'FLOW_WEB_SUBMIT' ? 120_000 : action === 'FLOW_WEB_POLL' ? 90_000 : 30_000;
+      const timer = setTimeout(() => {
+        window.removeEventListener('message', onMessage);
+        reject(new Error(action === 'FLOW_WEB_POLL' ? 'FLOW_POLL_TIMEOUT' : 'FLOW_BRIDGE_TIMEOUT'));
+      }, timeoutMs);
+      const onMessage = (event: MessageEvent) => {
+        if (
+          event.source !== window ||
+          event.origin !== window.location.origin ||
+          event.data?.source !== 'AIWS_EXTENSION_RESPONSE' ||
+          event.data?.requestId !== requestId
+        ) return;
+        window.removeEventListener('message', onMessage);
+        clearTimeout(timer);
+        if (event.data.error) reject(new Error(event.data.error));
+        else resolve(event.data.response);
+      };
+      window.addEventListener('message', onMessage);
+      window.postMessage({ source: 'AIWS_CANVAS_REQUEST', requestId, action, payload }, window.location.origin);
     });
-    if (!read?.result?.base64 || !/^image\/(png|jpeg|webp)$/.test(read.result.mimeType)) {
-      throw Error('FLOW_OUTPUT_READ_FAILED');
-    }
-    return `data:${read.result.mimeType};base64,${read.result.base64}`;
   }
 
   private async finishDownload(result: any, handle: any) {
-    const image = result.outputs?.find((o: any) => o.mimeType?.startsWith('image/') && isFlowAsbUrl(o.url));
-    if (image) {
-      try {
-        const dataUrl = await this.getImageDataUrl(image.url, handle?.tabId);
-        result = { ...result, outputs: result.outputs.map((o: any) => o === image ? { ...o, url: dataUrl, originalUrl: image.url } : o) };
-      } catch (error: any) {
-        return { success: false, state: 'needs_reconciliation', errorCode: 'FLOW_OUTPUT_READ_FAILED',
-          error: `Flow created the image, but Canvas could not read its bytes from the Flow tab: ${error.message}`,
-          executionHandle: handle };
-      }
-    }
     if (result.downloadReceipt?.bytes > 0) return result;
     if (!handle?.autoDownload) return result;
     const video = result.outputs?.find((o: any) => o.mimeType?.startsWith('video/'));
@@ -165,8 +166,57 @@ export class FlowAdapter extends BaseAdapter {
   }
 
   private static submitLanes = new Map<number, Promise<void>>();
+  // Chrome and Cốc Cốc have separate tab/profile APIs. If the project tab does
+  // not exist in this browser, open the requested project here instead of
+  // incorrectly trying to reuse a different Flow project.
+  private static targetProjectOpeners = new Map<string, Promise<chrome.tabs.Tab>>();
 
-  async getStatus(target?: { projectId?: string; tabId?: number; rebind?: boolean }): Promise<{
+  private async flowTabsForProject(projectId?: string): Promise<chrome.tabs.Tab[]> {
+    const tabs = await chrome.tabs.query({ url: 'https://flow.google.com/*' });
+    if (!projectId) return tabs;
+
+    const matching = tabs.filter((tab) => flowProjectIdFromUrl(tab.url) === projectId);
+    if (matching.length) return matching;
+
+    if (!/^[a-zA-Z0-9_-]+$/.test(projectId)) {
+      throw Error('FLOW_PROJECT_ID_INVALID: refusing to open an invalid Flow project id');
+    }
+
+    let opening = FlowAdapter.targetProjectOpeners.get(projectId);
+    if (!opening) {
+      opening = (async () => {
+        if (typeof chrome.tabs.create !== 'function' || typeof chrome.tabs.get !== 'function') {
+          throw Error('FLOW_TARGET_PROJECT_NOT_OPEN: this browser cannot open the requested Flow project tab');
+        }
+        const created = await chrome.tabs.create({
+          url: `https://flow.google.com/project/${encodeURIComponent(projectId)}`,
+          active: true,
+        });
+        if (typeof created.id !== 'number') throw Error('FLOW_TARGET_PROJECT_TAB_ID_MISSING');
+
+        const deadline = Date.now() + 45_000;
+        let current = created;
+        while (current.status !== 'complete' && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          current = await chrome.tabs.get(created.id);
+        }
+        if (current.status !== 'complete') {
+          throw Error('FLOW_TARGET_PROJECT_LOAD_TIMEOUT: the requested Flow project did not finish loading');
+        }
+        return current;
+      })();
+      FlowAdapter.targetProjectOpeners.set(projectId, opening);
+    }
+    try {
+      return [await opening];
+    } finally {
+      if (FlowAdapter.targetProjectOpeners.get(projectId) === opening) {
+        FlowAdapter.targetProjectOpeners.delete(projectId);
+      }
+    }
+  }
+
+  async getStatus(target?: { projectId?: string; tabId?: number }): Promise<{
     ready: boolean;
     authenticated: boolean;
     details?: string;
@@ -177,10 +227,7 @@ export class FlowAdapter extends BaseAdapter {
     version?: string;
     executionHandle?: any;
   }> {
-    if (target?.rebind && typeof location !== 'undefined' && location.protocol !== 'chrome-extension:' && typeof chrome !== 'undefined' && !chrome.scripting?.executeScript && chrome.tabs?.sendMessage) {
-      return chrome.tabs.sendMessage('aiws-hosted-flow-tab' as any, {action:'RESET_FLOW_CONTEXT'});
-    }
-    if (typeof chrome === 'undefined' || !chrome.tabs?.query) {
+    if (this.usesCanvasWebBridge() || typeof chrome === 'undefined' || !chrome.tabs?.query) {
       try {
         return await this.webBridge('FLOW_WEB_STATUS', target);
       } catch (error: any) {
@@ -192,62 +239,69 @@ export class FlowAdapter extends BaseAdapter {
         };
       }
     }
-    if (target?.rebind) target = { rebind: true };
     let tabs: chrome.tabs.Tab[] = [];
     if (target?.tabId !== undefined && typeof chrome.tabs.get === 'function') {
+      let specificTab: chrome.tabs.Tab | undefined;
+      let tabLookupError: any;
       try {
-        const specificTab = await chrome.tabs.get(target.tabId);
-        if (!specificTab?.url || !specificTab.url.startsWith('https://flow.google.com/')) {
-          return {
-            ready: false,
-            authenticated: false,
-            errorCode: 'FLOW_TARGET_TAB_UNAVAILABLE',
-            details: `Target Flow tab ${target.tabId} is no longer on flow.google.com.`,
-          };
-        }
-        const match = specificTab.url.match(/\/project\/([a-zA-Z0-9_-]+)/);
-        if (target.projectId && match && match[1] !== target.projectId) {
-          return {
-            ready: false,
-            authenticated: false,
-            errorCode: 'FLOW_PROJECT_CHANGED',
-            details: `Target Flow tab ${target.tabId} switched to project '${match[1]}' (expected '${target.projectId}').`,
-          };
-        }
-        tabs = [specificTab];
+        specificTab = await chrome.tabs.get(target.tabId);
       } catch (error: any) {
+        tabLookupError = error;
+      }
+
+      if (specificTab) {
+        const actualProjectId = flowProjectIdFromUrl(specificTab?.url);
+        if (actualProjectId && (!target.projectId || actualProjectId === target.projectId)) {
+          tabs = [specificTab];
+        } else if (target.projectId) {
+          // tab ids are browser-local and can differ between Chrome and Cốc Cốc.
+          // Resolve by project id first, then open that project in this browser.
+          try {
+            tabs = await this.flowTabsForProject(target.projectId);
+          } catch (error: any) {
+            return {
+              ready: false,
+              authenticated: false,
+              errorCode: 'FLOW_TARGET_PROJECT_OPEN_FAILED',
+              details: `Could not open the requested Flow project in this browser: ${error?.message || error}`,
+            };
+          }
+        } else if (specificTab?.url?.startsWith('https://flow.google.com/')) {
+          tabs = [specificTab];
+        }
+      } else if (target.projectId) {
+        try {
+          tabs = await this.flowTabsForProject(target.projectId);
+        } catch (error: any) {
+          return {
+            ready: false,
+            authenticated: false,
+            errorCode: 'FLOW_TARGET_PROJECT_OPEN_FAILED',
+            details: `Could not open the requested Flow project in this browser: ${error?.message || error}`,
+          };
+        }
+      } else {
         return {
           ready: false,
           authenticated: false,
           errorCode: 'FLOW_TARGET_TAB_UNAVAILABLE',
-          details: `Target Flow tab ${target.tabId} is unavailable: ${error?.message || error}`,
+          details: `Target Flow tab ${target.tabId} is unavailable: ${tabLookupError?.message || 'tab not found'}`,
         };
       }
     } else {
       try {
-        tabs = await chrome.tabs.query({ url: 'https://flow.google.com/*' });
+        tabs = await this.flowTabsForProject(target?.projectId);
       } catch (error: any) {
         return {
           ready: false,
           authenticated: false,
-          errorCode: 'FLOW_TAB_QUERY_FAILED',
-          details: 'Cannot access Flow tabs: ' + error.message,
+          errorCode: /FLOW_TARGET_PROJECT|FLOW_PROJECT_ID/.test(error?.message || '')
+            ? 'FLOW_TARGET_PROJECT_OPEN_FAILED'
+            : 'FLOW_TAB_QUERY_FAILED',
+          details: /FLOW_TARGET_PROJECT|FLOW_PROJECT_ID/.test(error?.message || '')
+            ? `Could not open the requested Flow project in this browser: ${error?.message || error}`
+            : 'Cannot access Flow tabs: ' + (error?.message || error),
         };
-      }
-      if (target?.projectId) {
-        const matchingTabs = tabs.filter((t) => {
-          const m = t.url?.match(/\/project\/([a-zA-Z0-9_-]+)/);
-          return m?.[1] === target.projectId;
-        });
-        if (!matchingTabs.length && tabs.some((t) => t.url)) {
-          return {
-            ready: false,
-            authenticated: false,
-            errorCode: 'FLOW_PROJECT_CHANGED',
-            details: `No open Google Flow tab matches target project '${target.projectId}'. Open that project instead of using another Flow project tab.`,
-          };
-        }
-        if (matchingTabs.length) tabs = matchingTabs;
       }
     }
     if (!tabs.length) {
@@ -260,19 +314,12 @@ export class FlowAdapter extends BaseAdapter {
       };
     }
     const diagnostics: string[] = [];
-    const ordered = [...tabs].sort((a, b) => Number(!!b.active) - Number(!!a.active) || (b.lastAccessed || 0) - (a.lastAccessed || 0));
-    const candidates = target?.rebind ? ordered.filter(tab => /\/project\/[a-zA-Z0-9_-]+/.test(tab.url || '')).slice(0, 1) : ordered;
-    if (target?.rebind && !candidates.length) return {ready:false,authenticated:false,errorCode:'FLOW_HOME_PAGE',details:'Mở một project trong tab Flow rồi bấm Reset lại.'};
-    for (const tab of candidates) {
+    for (const tab of [...tabs].sort((a, b) => Number(!!b.active) - Number(!!a.active))) {
       if (tab.id === undefined) continue;
       try {
-        if (target?.rebind) {
-          const projectId = tab.url!.match(/\/project\/([a-zA-Z0-9_-]+)/)![1];
-          await activateProviderTab(tab.id, 'flow', projectId);
-        }
         let state;
         try {
-          state = await chrome.tabs.sendMessage(tab.id, { action: target?.rebind ? 'RESET_FLOW_CONTEXT' : 'CHECK_STATUS' });
+          state = await chrome.tabs.sendMessage(tab.id, { action: 'CHECK_STATUS' });
         } catch (connectionError: any) {
           if (!/Receiving end does not exist|Could not establish connection/i.test(connectionError.message || '')) {
             throw connectionError;
@@ -283,7 +330,7 @@ export class FlowAdapter extends BaseAdapter {
             );
           }
           await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] });
-          state = await chrome.tabs.sendMessage(tab.id, { action: target?.rebind ? 'RESET_FLOW_CONTEXT' : 'CHECK_STATUS' });
+          state = await chrome.tabs.sendMessage(tab.id, { action: 'CHECK_STATUS' });
         }
         if (state?.projectId && state?.editorPresent) {
           return {
@@ -324,10 +371,6 @@ export class FlowAdapter extends BaseAdapter {
 
   async submit(request: ProviderJobRequest): Promise<ProviderJobResult> {
     let stage: FlowExecutionStage = 'validate';
-    // Keep the result key stable across a lost response/reconnected content
-    // script so the adapter can resume polling instead of reporting a phantom
-    // handle failure or submitting the same item a second time.
-    const resultIdentifier = `flow_${request.jobId}_${request.itemId}`;
 
     // 1. Parameter verification before submit
     if (request.quantity && request.quantity > 1) {
@@ -362,10 +405,10 @@ export class FlowAdapter extends BaseAdapter {
       };
     }
 
-    if (typeof chrome === 'undefined' || !chrome.tabs?.query) {
+    if (this.usesCanvasWebBridge() || typeof chrome === 'undefined' || !chrome.tabs?.query) {
       stage = 'bridge';
       try {
-        const response = await this.webBridge('FLOW_WEB_SUBMIT', { ...request, resultIdentifier });
+        const response = await this.webBridge('FLOW_WEB_SUBMIT', request);
         if (response?.success && response?.state === 'running' && !hasValidExecutionHandle(response.executionHandle)) {
           // The hosted Canvas must never start polling an empty/partial handle. Ask
           // the extension again for the exact active task on the same Flow project.
@@ -437,6 +480,21 @@ export class FlowAdapter extends BaseAdapter {
           await previousLane.catch(() => {});
 
           try {
+            // Flow's editor and upload controls are unreliable in a background tab.
+            // Bring the exact project tab forward before touching its composer.
+            if (typeof chrome.tabs.update === 'function') {
+              try {
+                await chrome.tabs.update(tabId, { active: true });
+              } catch (error: any) {
+                return {
+                  success: false,
+                  state: 'needs_user_action',
+                  errorCode: 'FLOW_TAB_ACTIVATION_FAILED',
+                  stage: 'content-script',
+                  error: `Could not activate the target Flow project tab: ${error?.message || error}`,
+                };
+              }
+            }
             stage = 'normalize';
             const transportCtx = {
               jobId: request.jobId,
@@ -444,9 +502,7 @@ export class FlowAdapter extends BaseAdapter {
               nodeId: request.options?.nodeId,
             };
             const wireRefs = await Promise.all(
-              (request.refMedia || []).map((r, idx) =>
-                prepareFlowImageForTab(r, r.id || `ref-${idx}`, transportCtx)
-              )
+              (request.refMedia || []).map((r, idx) => encodeFlowImage(r, r.id || `ref-${idx}`, transportCtx))
             );
             if (wireRefs.reduce((n, r) => n + (r.base64?.length || 0), 0) > 20 * 1024 * 1024) {
               throw Error('FLOW_REFERENCE_TOTAL_TOO_LARGE');
@@ -454,10 +510,10 @@ export class FlowAdapter extends BaseAdapter {
             const wireFrames = request.frames
               ? {
                   firstFrame: request.frames.firstFrame
-                    ? await prepareFlowImageForTab(request.frames.firstFrame, 'first', transportCtx)
+                    ? await encodeFlowImage(request.frames.firstFrame, 'first', transportCtx)
                     : undefined,
                   lastFrame: request.frames.lastFrame
-                    ? await prepareFlowImageForTab(request.frames.lastFrame, 'last', transportCtx)
+                    ? await encodeFlowImage(request.frames.lastFrame, 'last', transportCtx)
                     : undefined,
                 }
               : undefined;
@@ -465,7 +521,6 @@ export class FlowAdapter extends BaseAdapter {
             stage = 'content-script';
             const submitPayload = {
               ...request,
-              resultIdentifier,
               refMedia: wireRefs,
               frames: wireFrames,
               tabId,
@@ -511,54 +566,16 @@ export class FlowAdapter extends BaseAdapter {
               }
             }
 
-            // Retry only when the content script has proved the exact draft and
-            // inputs remained present for five seconds with no acceptance signal.
-            if (response?.errorCode === 'FLOW_SUBMISSION_NOT_ACCEPTED' && response?.state === 'needs_user_action' && !response?.executionHandle) {
-              try {
-                await reloadAndProbeTab(tabId, {
-                  action: 'CHECK_STATUS',
-                  allowedUrl: /^https:\/\/flow\.google\.com\//i,
-                  label: 'FLOW',
-                  ready: (probe) => !!probe?.editorPresent && !!probe?.projectId && (!targetProjectId || probe.projectId === targetProjectId),
-                });
-                response = await chrome.tabs.sendMessage(tabId, {
-                  action: 'SUBMIT_FLOW_PROMPT',
-                  payload: { ...submitPayload, retryAfterVerifiedNotAccepted: true },
-                });
-              } catch (retryError: any) {
-                return {
-                  success: false,
-                  state: 'needs_user_action',
-                  errorCode: 'FLOW_SUBMISSION_RETRY_RELOAD_FAILED',
-                  stage: 'submit',
-                  error: `Flow proved the first click was not accepted, but reload/retry could not proceed: ${retryError?.message || retryError}`,
-                  userActionPrompt: 'Check that the same Google Flow project is open and ready, then run this node again.',
-                };
-              }
-              if (response?.errorCode === 'FLOW_SUBMISSION_NOT_ACCEPTED') {
-                return {
-                  success: false,
-                  state: 'needs_user_action',
-                  errorCode: 'FLOW_SUBMISSION_NOT_ACCEPTED_AFTER_RELOAD',
-                  stage: 'submit',
-                  error: response.error || 'Flow did not accept the command after one reload and retry.',
-                  userActionPrompt: 'The command was retried once after reload and is still not accepted. Inspect the Flow composer and connection.',
-                };
-              }
-            }
-
             if (response?.errorCode === 'FLOW_PREPARED_NOT_SUBMITTED') return response;
-            if (response?.errorCode === 'FLOW_PROJECT_BUSY'
-              && response.executionHandle?.jobId === request.jobId
-              && response.executionHandle?.itemId === request.itemId) {
-              response = { success: true, state: 'running', executionHandle: response.executionHandle };
-            }
             if (response?.success) {
               stage = 'submit';
-              // The result identifier generated by this adapter is only a
-              // proposal. If the content script omitted its actual snapshot
-              // handle, recover that exact handle instead of inventing one.
-              let executionHandle = response.executionHandle;
+              let executionHandle = response.executionHandle || {
+                tabId,
+                projectId: response.projectId,
+                jobId: request.jobId,
+                itemId: request.itemId,
+                resultIdentifier: response.resultIdentifier,
+              };
 
               const hasValidHandle = (candidate: any) => hasValidExecutionHandle(candidate, tabId);
 
@@ -596,11 +613,18 @@ export class FlowAdapter extends BaseAdapter {
               }
 
               executionHandle.autoDownload = !!request.options?.autoDownload;
-              // Return the confirmed handle immediately. Polling here keeps the
-              // external Canvas -> service-worker message open until Flow finishes;
-              // Chrome can close that channel and Canvas loses the handle even
-              // though the generation later succeeds. The workflow engine polls
-              // this exact handle through FLOW_WEB_POLL in separate requests.
+              const pollRes = await chrome.tabs.sendMessage(tabId, {
+                action: 'POLL_FLOW_RESULT',
+                payload: { handle: executionHandle },
+              });
+
+              if (pollRes?.success && pollRes?.state === 'completed' && pollRes.outputs?.length > 0) {
+                return this.finishDownload(
+                  { ...pollRes, success: true, state: 'completed', outputs: pollRes.outputs, executionHandle },
+                  executionHandle
+                );
+              }
+
               return {
                 success: true,
                 state: 'running',
@@ -706,7 +730,7 @@ export class FlowAdapter extends BaseAdapter {
         error: 'Execution handle missing. Cannot poll Flow result without valid handle and snapshot.',
       };
     }
-    if (typeof chrome === 'undefined' || !chrome.tabs?.sendMessage) {
+    if (this.usesCanvasWebBridge() || typeof chrome === 'undefined' || !chrome.tabs?.sendMessage) {
       try {
         return await this.webBridge('FLOW_WEB_POLL', identifierOrHandle);
       } catch (error: any) {
@@ -735,14 +759,14 @@ export class FlowAdapter extends BaseAdapter {
             };
           }
           if (handle.projectId && handle.projectId !== 'connected') {
-            const match = tab.url.match(/\/project\/([a-zA-Z0-9_-]+)/);
-            if (match && match[1] !== handle.projectId) {
+            const actualProjectId = flowProjectIdFromUrl(tab.url);
+            if (actualProjectId && actualProjectId !== handle.projectId) {
               return {
                 success: false,
                 state: 'needs_reconciliation',
                 errorCode: 'FLOW_PROJECT_CHANGED',
                 stage: 'content-script',
-                error: `Active Flow project changed on tab ${handle.tabId} (expected '${handle.projectId}', got '${match[1]}').`,
+                error: `Active Flow project changed on tab ${handle.tabId} (expected '${handle.projectId}', got '${actualProjectId}').`,
                 executionHandle: handle,
               };
             }
@@ -795,7 +819,7 @@ export class FlowAdapter extends BaseAdapter {
       const rawMessage = err?.message || String(err);
       const extractedCode = extractErrorCode(rawMessage);
       const isBridgeTimeout = extractedCode === 'FLOW_POLL_TIMEOUT' || extractedCode === 'FLOW_BRIDGE_TIMEOUT';
-      const isBridgeDisconnected = extractedCode === 'FLOW_EXTENSION_NOT_CONNECTED' || extractedCode === 'FLOW_BRIDGE_DISCONNECTED';
+      const isBridgeDisconnected = extractedCode === 'FLOW_EXTENSION_NOT_CONNECTED' || extractedCode === 'FLOW_BRIDGE_DISCONNECTED' || extractedCode === 'FLOW_EXTENSION_CONTEXT_INVALIDATED';
       const finalStage = isBridgeTimeout || isBridgeDisconnected ? 'bridge' : 'content-script';
       const errorCode = extractedCode || 'FLOW_TAB_UNREACHABLE';
       const formattedError = isBridgeTimeout || isBridgeDisconnected

@@ -11,29 +11,14 @@ export async function exportFlowVideoInPage(token:string,nativeChoice=false){
  const wait=async(read:()=>HTMLElement|undefined)=>{for(let n=0;n<100;n++){const el=read();if(el)return el;await new Promise(r=>setTimeout(r,100));}throw Error('FLOW_EXPORT_CONTROL_TIMEOUT');};
  const more=find(['Tuỳ chọn khác','Tùy chọn khác','More options'],tile);if(!more)throw Error('FLOW_EXPORT_MENU_MISSING');more.click();
  (await wait(()=>Array.from(document.querySelectorAll<HTMLElement>('[role=menuitem]')).find(e=>/^(download)?\s*(Tải xuống|Download)$/i.test((e.textContent||'').trim())))).click();
- const quality=await wait(()=>Array.from(document.querySelectorAll<HTMLElement>('[role=menuitem]'))
-   .filter(e=>/^\d{3,4}p\b/.test((e.textContent||'').trim())&&!/GIF/i.test(e.textContent||'')&&
-     e.getAttribute('aria-disabled')!=='true'&&!(e as HTMLButtonElement).disabled&&!e.hidden)
-   .sort((a,b)=>parseInt((b.textContent||'').trim())-parseInt((a.textContent||'').trim()))[0]);
- const requestedResolution=(quality.textContent||'').trim().match(/^\d{3,4}p/)![0];
+ const quality=await wait(()=>Array.from(document.querySelectorAll<HTMLElement>('[role=menuitem]')).find(e=>/^1080p/.test((e.textContent||'').trim())));
+ if(quality.getAttribute('aria-disabled')==='true'||(quality as HTMLButtonElement).disabled)throw Error('FLOW_1080P_UNAVAILABLE');
  // Keep the stable execution token on the generation tile only. Flow rerenders
  // menu items while the menu opens, which can discard attributes added to its
  // React-owned 1080p item before the native click resolves it.
- if(nativeChoice){return {attempted:false,nativeChoiceReady:true,requestedResolution};}
+ if(nativeChoice){return {attempted:false,nativeChoiceReady:true,requestedResolution:'1080p'};}
  quality.click();
- return {attempted:true,requestedResolution};
-}
-
-/** Read the completed browser-local export in its owning Flow page. */
-export async function readFlowExportVideoInPage(url:string){
- if(location.hostname!=='flow.google.com'||(!url.startsWith('blob:https://flow.google.com/')&&!url.startsWith('https://flow.google.com/')))throw Error('FLOW_EXPORT_INVALID_URL');
- const response=await fetch(url,{credentials:'include'});
- if(!response.ok)throw Error('FLOW_EXPORT_READ_FAILED: '+response.status);
- const blob=await response.blob();
- if(!blob.size||blob.size>50*1024*1024||!/^video\//.test(blob.type))throw Error('FLOW_EXPORT_INVALID_VIDEO');
- const bytes=new Uint8Array(await blob.arrayBuffer());let binary='';
- for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
- return {dataUrl:`data:${blob.type};base64,${btoa(binary)}`,bytes:blob.size,mimeType:blob.type};
+ return {attempted:true,requestedResolution:'1080p'};
 }
 
 /** Observe real Chrome download lifecycle. No result until nonempty file completes. */
@@ -43,7 +28,7 @@ export async function observeFlowExport(_tabId:number,title:string,activate:()=>
  let id:number|undefined;
  let resolveDone:(v:any)=>void, rejectDone:(e:Error)=>void;
  const done=new Promise<any>((resolve,reject)=>{resolveDone=resolve;rejectDone=reject;});
- const inspect=async()=>{if(id===undefined)return;try{const [item]=await chrome.downloads.search({id});if(item?.state==='interrupted')throw Error('FLOW_EXPORT_INTERRUPTED: '+item.error);if(item?.state==='complete'){if(!(item.bytesReceived>0))throw Error('FLOW_EXPORT_EMPTY');resolveDone({downloadId:id,filename:item.filename,bytes:item.bytesReceived,url:item.finalUrl||item.url});}}catch(e:any){rejectDone(e);}};
+ const inspect=async()=>{if(id===undefined)return;try{const [item]=await chrome.downloads.search({id});if(item?.state==='interrupted')throw Error('FLOW_EXPORT_INTERRUPTED: '+item.error);if(item?.state==='complete'){if(!(item.bytesReceived>0))throw Error('FLOW_EXPORT_EMPTY');resolveDone({downloadId:id,filename:item.filename,bytes:item.bytesReceived,url:item.finalUrl||item.url,resolution:'1080p'});}}catch(e:any){rejectDone(e);}};
  const candidates=new Set<number>();
  const choose=(item:chrome.downloads.DownloadItem)=>{const name=(item.filename||'').split(/[\\/]/).pop()!.normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu,'').toLowerCase();if(id===undefined&&name.startsWith(prefix)){id=item.id;void inspect();}};
  const created=(item:chrome.downloads.DownloadItem)=>{if(!/^blob:https:\/\/flow\.google\.com\//.test(item.url)&&!item.url.startsWith('https://flow.google.com/'))return;candidates.add(item.id);choose(item);};
@@ -54,5 +39,5 @@ export async function observeFlowExport(_tabId:number,title:string,activate:()=>
  // the extension API while waiting; also recovers a missed onCreated event.
  const startedAfter=new Date().toISOString();
  const poll=setInterval(()=>{void chrome.downloads.search({startedAfter,limit:20}).then(items=>{for(const item of items)created(item);return inspect();}).catch(rejectDone);},15000);
- try{const choice:any=await activate();const receipt=await done;return {...receipt,resolution:choice?.requestedResolution||'original'};}finally{clearTimeout(timer);clearInterval(poll);chrome.downloads.onCreated.removeListener(created);chrome.downloads.onChanged.removeListener(changed);}
+ try{await activate();return await done;}finally{clearTimeout(timer);clearInterval(poll);chrome.downloads.onCreated.removeListener(created);chrome.downloads.onChanged.removeListener(changed);}
 }

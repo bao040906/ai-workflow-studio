@@ -1,13 +1,12 @@
 import {it,expect,vi,afterEach} from 'vitest';
 import {activateNativeFlowGenerate,shouldRescueFlowSubmit} from '../src/providers/flow/nativeGenerate';
-vi.mock('../src/providers/activateProviderTab',()=>({activateProviderTab:vi.fn().mockResolvedValue(undefined)}));
 afterEach(()=>vi.unstubAllGlobals());
 const url='https://flow.google.com/project/p';
-it('rescues a Flow draft only when it remains populated, send-ready, idle, and form-backed',()=>{
- expect(shouldRescueFlowSubmit({promptPresent:true,submitReady:true,generationVisible:false,hasForm:true})).toBe(true);
- expect(shouldRescueFlowSubmit({promptPresent:true,submitReady:true,generationVisible:false,hasForm:false})).toBe(true);
- for(const patch of [{promptPresent:false},{submitReady:false},{generationVisible:true}])
-  expect(shouldRescueFlowSubmit({promptPresent:true,submitReady:true,generationVisible:false,hasForm:true,...patch} as any)).toBe(false);
+it('rescues only the exact unchanged draft when Flow stayed idle and created no tile',()=>{
+ expect(shouldRescueFlowSubmit({promptPresent:true,promptUnchanged:true,submitReady:true,generationVisible:false,newTileVisible:false,hasForm:true})).toBe(true);
+ expect(shouldRescueFlowSubmit({promptPresent:true,promptUnchanged:true,submitReady:true,generationVisible:false,newTileVisible:false,hasForm:false})).toBe(true);
+ for(const patch of [{promptPresent:false},{promptUnchanged:false},{submitReady:false},{generationVisible:true},{newTileVisible:true}])
+  expect(shouldRescueFlowSubmit({promptPresent:true,promptUnchanged:true,submitReady:true,generationVisible:false,newTileVisible:false,hasForm:true,...patch} as any)).toBe(false);
 });
 it('requires explicit debugger permission before attaching or clicking',async()=>{
  const attach=vi.fn();vi.stubGlobal('chrome',{permissions:{contains:vi.fn(async()=>false)},debugger:{attach}});
@@ -16,7 +15,7 @@ it('requires explicit debugger permission before attaching or clicking',async()=
 it('rejects targets outside Flow projects',async()=>{await expect(activateNativeFlowGenerate(1,'https://example.com/project/p')).rejects.toThrow('INVALID_TARGET');});
 it('enters the Generate control before one fixed input pair and detaches only its own session',async()=>{
  const attach=vi.fn(async()=>{}),detach=vi.fn(async()=>{}),send=vi.fn(async()=>{});
- vi.stubGlobal('chrome',{permissions:{contains:vi.fn(async()=>true)},tabs:{get:vi.fn(async()=>({url}))},scripting:{executeScript:vi.fn(async()=>[{result:{x:10,y:20,projectPath:'/project/p'}}])},debugger:{attach,detach,sendCommand:send}});
+ vi.stubGlobal('chrome',{permissions:{contains:vi.fn(async()=>true)},tabs:{get:vi.fn(async()=>({url}))},scripting:{executeScript:vi.fn(async()=>[{result:{x:10,y:20,projectPath:'/project/p',promptText:'Nail prompt',promptUnchanged:true}}])},debugger:{attach,detach,sendCommand:send}});
  expect(await activateNativeFlowGenerate(1,url)).toEqual({attempted:true});expect(send.mock.calls.map((c:any)=>c[2].type)).toEqual(['mouseMoved','mousePressed','mouseReleased']);expect(detach).toHaveBeenCalledTimes(1);
 });
 it('moves into the 1080p menu item before pressing it',async()=>{
@@ -40,7 +39,7 @@ it('accepts the Flow prompt wrapper as the hit target for its own Generate butto
  const button={hidden:false,disabled:false,type:'submit',click:vi.fn(),classList:{contains:()=>true},getAttribute:()=>null,title:'',innerText:'',getClientRects:()=>[{}],getBoundingClientRect:()=>({left:10,top:10,width:20,height:20}),contains:(hit:any)=>hit===button,closest:()=>null};
  const editor={innerText:'Nail prompt'};
  const composer={querySelectorAll:()=>[button],querySelector:()=>editor,contains:(node:any)=>node===button||node===composer,innerText:'Nail prompt'};
- vi.stubGlobal('document',{documentElement:{getClientRects:()=>[{}]},querySelector:(selector:string)=>selector==='flow-base-prompt-box'?composer:null,elementFromPoint:()=>composer,activeElement:null});
+ vi.stubGlobal('document',{documentElement:{getClientRects:()=>[{}]},querySelector:(selector:string)=>selector==='flow-base-prompt-box'?composer:null,querySelectorAll:()=>[],elementFromPoint:()=>composer,activeElement:null});
  vi.stubGlobal('HTMLElement',class {});
  vi.stubGlobal('HTMLTextAreaElement',class {});
  vi.stubGlobal('location',{pathname:'/project/p'});vi.stubGlobal('innerWidth',100);vi.stubGlobal('innerHeight',100);
@@ -51,7 +50,7 @@ it('accepts the Flow prompt wrapper as the hit target for its own Generate butto
  })},debugger:{attach:vi.fn(async()=>{}),detach:vi.fn(async()=>{}),sendCommand:send}});
  await expect(activateNativeFlowGenerate(1,url)).resolves.toEqual({attempted:true});
  expect(send).toHaveBeenCalledTimes(3);
- expect(button.click).toHaveBeenCalledTimes(1);
+ expect(button.click).not.toHaveBeenCalled();
 });
 it('retries the 1080p click once when the menu did not close',async()=>{
  const send=vi.fn(async()=>{});let reads=0;
@@ -60,7 +59,7 @@ it('retries the 1080p click once when the menu did not close',async()=>{
  expect(send.mock.calls.map((c:any)=>c[2].type)).toEqual(['mouseMoved','mousePressed','mouseReleased','mouseMoved','mousePressed','mouseReleased']);
 });
 it('never detaches an existing debugger when attachment is refused',async()=>{
- const detach=vi.fn();vi.stubGlobal('chrome',{permissions:{contains:vi.fn(async()=>true)},tabs:{get:vi.fn(async()=>({url}))},scripting:{executeScript:vi.fn(async()=>[{result:{x:10,y:20,projectPath:'/project/p'}}])},debugger:{attach:vi.fn(async()=>{throw Error('Another debugger attached')}),detach}});
+ const detach=vi.fn();vi.stubGlobal('chrome',{permissions:{contains:vi.fn(async()=>true)},tabs:{get:vi.fn(async()=>({url}))},scripting:{executeScript:vi.fn(async()=>[{result:{x:10,y:20,projectPath:'/project/p',promptText:'Nail prompt',promptUnchanged:true}}])},debugger:{attach:vi.fn(async()=>{throw Error('Another debugger attached')}),detach}});
  await expect(activateNativeFlowGenerate(1,url)).rejects.toThrow('Another debugger');expect(detach).not.toHaveBeenCalled();
 });
 it('uses the execution project after SPA navigation rather than the stale sender document URL',async()=>{
@@ -82,4 +81,13 @@ it('reports the real Flow control error when an injected page has no ready butto
  await expect(activateNativeFlowGenerate(1,url)).rejects.toThrow('FLOW_GENERATE_NOT_READY');
  await expect(activateNativeFlowGenerate(1,url,'snap_test')).rejects.toThrow('FLOW_VIDEO_NOT_READY');
  expect(attach).not.toHaveBeenCalled();
+});
+
+it('never clicks Generate when final prompt readback is empty or mismatched',async()=>{
+ for(const promptText of ['', 'wrong prompt']){
+  const send=vi.fn(async()=>{});
+  vi.stubGlobal('chrome',{permissions:{contains:vi.fn(async()=>true)},tabs:{get:vi.fn(async()=>({url}))},scripting:{executeScript:vi.fn(async()=>[{result:{x:10,y:20,projectPath:'/project/p',promptText,promptUnchanged:false}}])},debugger:{attach:vi.fn(async()=>{}),detach:vi.fn(async()=>{}),sendCommand:send}});
+  await expect(activateNativeFlowGenerate(1,url,undefined,'wanted prompt')).rejects.toThrow('FLOW_PROMPT_NOT_VERIFIED');
+  expect(send).not.toHaveBeenCalled();
+ }
 });
