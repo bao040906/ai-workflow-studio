@@ -267,6 +267,28 @@ export class FlowV2Driver {
     return !!identity && verified?.identity === identity && verified.source === actualSource;
   }
 
+  /** ASB may issue a different signed URL for the same image in ingredient chips. */
+  static async sameImagePixels(expected:string,actual:string):Promise<boolean>{
+    if(!isFlowAsbUrl(expected)||!isFlowAsbUrl(actual))return false;
+    try{
+      const load=async(url:string)=>{
+        const response=await fetch(url,{credentials:'include'});
+        if(!response.ok)throw Error('FLOW_REFERENCE_READ_FAILED');
+        const blob=await response.blob();
+        if(!blob.type.startsWith('image/')||blob.size>10*1024*1024)throw Error('FLOW_REFERENCE_INVALID');
+        return await createImageBitmap(blob);
+      };
+      const images=await Promise.all([load(expected),load(actual)]);
+      try{
+        if(Math.abs(images[0].width/images[0].height-images[1].width/images[1].height)>0.01)return false;
+        const pixels=images.map(image=>{const canvas=document.createElement('canvas');canvas.width=64;canvas.height=64;const ctx=canvas.getContext('2d')!;ctx.drawImage(image,0,0,64,64);return ctx.getImageData(0,0,64,64).data;});
+        let difference=0,large=0;
+        for(let i=0;i<pixels[0].length;i++){if(i%4===3)continue;const delta=Math.abs(pixels[0][i]-pixels[1][i]);difference+=delta;if(delta>24)large++;}
+        return difference/(64*64*3)<5&&large/(64*64*3)<0.02;
+      }finally{images.forEach(image=>image.close());}
+    }catch{return false;}
+  }
+
   static referenceMismatch(image: FlowWireImage, index: number): Error {
     const expectedName = usableFlowAssetName(image.existingName) || usableFlowAssetName(image.name);
     return Error(
@@ -757,7 +779,7 @@ export class FlowV2Driver {
       const selectedLibraryName = this.findFlowLibraryName(actualSource);
       const pickerSourceMatchesRequest = !!expectedSource && selectedOptionSource === expectedSource;
       const actualNameConflicts = !!selectedLibraryName && selectedLibraryName !== expectedName;
-      if (actualNameConflicts || !(expectedSource ? actualCanonicalSource === expectedSource : (!!selectedOptionSource ? actualCanonicalSource === selectedOptionSource : pickerNameWasUnique))) {
+      if (actualNameConflicts || !(expectedSource ? (actualCanonicalSource === expectedSource || await this.sameImagePixels(expectedSource, actualSource)) : (!!selectedOptionSource && (actualCanonicalSource === selectedOptionSource || await this.sameImagePixels(selectedOptionSource,actualSource))))) {
         throw Error(`FLOW_REFERENCE_MISMATCH: selected Flow asset ${expectedName} does not match the requested image. Submission blocked.`);
       }
       const identity = this.referenceIdentity(image);
@@ -776,7 +798,7 @@ export class FlowV2Driver {
       const selectedLibraryName = this.findFlowLibraryName(actualSource);
       const pickerSourceMatchesRequest = !!expectedSource && selectedOptionSource === expectedSource;
       const actualNameConflicts = !!selectedLibraryName && selectedLibraryName !== expectedName;
-      if (actualNameConflicts || !(expectedSource ? actualCanonicalSource === expectedSource : (!!selectedOptionSource ? actualCanonicalSource === selectedOptionSource : pickerNameWasUnique))) {
+      if (actualNameConflicts || !(expectedSource ? (actualCanonicalSource === expectedSource || await this.sameImagePixels(expectedSource, actualSource)) : (!!selectedOptionSource && (actualCanonicalSource === selectedOptionSource || await this.sameImagePixels(selectedOptionSource,actualSource))))) {
         throw this.frameMismatch(slot);
       }
       const identity = this.referenceIdentity(image);
