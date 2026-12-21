@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "app": "ai-workflow-studio",
-  "version": "1.6.148",
-  "notes": "Fix folder picker timeout and show Windows dialog",
+  "version": "1.6.149",
+  "notes": "Fix Agent 2 image picker visibility and timeout",
   "files": [
     {
       "path": "bridge/aninail-shopify.mjs",
@@ -37,7 +37,7 @@
     {
       "path": "bridge/release-info.json",
       "bytes": 54,
-      "sha256": "6c23671377214ce3bbdd7e1d1eb16a1c14ceb2e2e2abe4c015aee2a23637fb90"
+      "sha256": "2241e3b615cb397e145de3686bedc021c086014e5d9a815326fbddfb6204b751"
     },
     {
       "path": "bridge/shopify-catalog.mjs",
@@ -47,12 +47,12 @@
     {
       "path": "bridge/updater.mjs",
       "bytes": 11699,
-      "sha256": "866b12f8c4d59fc74c72c67a8ee1e853fc07d3edaa3cdfd9e3dcd378c19918c2"
+      "sha256": "3cd83adfac39a92b86fcf64bbe88da4f82df02b2b1077c2984b7e59c62fef94a"
     },
     {
       "path": "bridge/video-editor.mjs",
-      "bytes": 11057,
-      "sha256": "43e8f05b8368445b6b3ad741f5afa0f5d460f9bdf8e0a2da98850009c6c44712"
+      "bytes": 12086,
+      "sha256": "9067a5fa8b639b37d6004e2a6d24929afc2e2292185d7c4c8fca573ffc715e6b"
     },
     {
       "path": "extension/assets/AgentPanel-CH50k4u6.css",
@@ -197,7 +197,7 @@
     {
       "path": "extension/manifest.json",
       "bytes": 2476,
-      "sha256": "9fc6077b901276a4ed3c8402878dd6e825b630a20321e43948276dc66ce997da"
+      "sha256": "ce76a1c4a03420e4c2236edd78437791bd6bc236efb4f57c2b3a4d49b18b7b51"
     },
     {
       "path": "extension/settings.html",
@@ -220,5 +220,5 @@
       "sha256": "f6bd28ed73dd18203e016035e066b870fd5264715259f878de7b87542b6ed8d7"
     }
   ],
-  "commit": "a4d918580730e51920ab5202e5d4cfe199c6498a"
+  "commit": "725792a07e2a83d212b80f8212bc50429baaea52"
 }
