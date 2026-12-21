@@ -60,6 +60,27 @@
       }
       throw Error("FLOW_TIMEOUT: " + description);
     }
+    static pause(ms = 700) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+    /** Require the same live DOM result across a quiet interval on slower PCs. */
+    static async waitStable(read, description, ms = 45e3) {
+      let previous, since = 0;
+      return this.wait(() => {
+        const value = read();
+        if (!value) {
+          previous = void 0;
+          since = 0;
+          return false;
+        }
+        if (value !== previous) {
+          previous = value;
+          since = Date.now();
+          return false;
+        }
+        return Date.now() - since >= 900 && value;
+      }, description, ms);
+    }
     static selected(e) {
       return e.getAttribute("aria-checked") === "true" || e.getAttribute("aria-selected") === "true" || e.getAttribute("aria-pressed") === "true" || e.getAttribute("data-state") === "checked";
     }
@@ -298,6 +319,17 @@
       removeAction.click();
       await this.wait(() => !chip.isConnected || !chip.contains(chipImage), `remove stale Flow reference ${index + 1}`, 5e3);
     }
+    static async removeStaleFrame(slot) {
+      const frame = this.composer().querySelectorAll(".frame-trigger")[slot === "first" ? 0 : 1];
+      if (!frame?.querySelector("img")) return;
+      const remove = Array.from(frame.querySelectorAll('button,[role="button"]')).find((control) => /^(remove|delete|clear|close|cancel|remove (?:start|end|first|last) (?:image|frame)|xóa|xoá|gỡ)(?:\s|$)/i.test(
+        [control.getAttribute("aria-label"), control.getAttribute("title"), control.textContent].filter(Boolean).join(" ").trim()
+      ));
+      if (!remove) throw this.frameMismatch(slot);
+      remove.click();
+      await this.wait(() => !this.composer().querySelectorAll(".frame-trigger")[slot === "first" ? 0 : 1]?.querySelector("img"), "remove incorrect " + slot + " frame", 1e4);
+      await this.pause();
+    }
     static assertFramesReady(request) {
       if (!request.frames) return;
       const slots = Array.from(this.composer().querySelectorAll(".frame-trigger"));
@@ -385,7 +417,8 @@
           if (!this.attachmentReady(target.slot, target.index)) return;
           const chip = target.slot === "reference" ? this.images(this.composer())[target.index] : this.composer().querySelectorAll(".frame-trigger")[target.slot === "first" ? 0 : 1]?.querySelector("img");
           if (chip && !this.referenceMatches(target.image, chip)) {
-            await this.removeStaleReference(chip, target.index);
+            if (target.slot === "reference") await this.removeStaleReference(chip, target.index);
+            else await this.removeStaleFrame(target.slot);
           }
         };
         if (this.attachmentReady(target.slot, target.index)) {
@@ -411,6 +444,7 @@
             break;
           } catch (error) {
             lastError = error;
+            let replacedWrongFrame = false;
             if (readyMatchesRequest()) {
               repaired = true;
               break;
@@ -421,10 +455,12 @@
                 repaired = true;
                 break;
               } catch {
-                throw error;
+                if (target.slot === "reference" || !this.attachmentReady(target.slot, target.index)) throw error;
+                await this.removeStaleFrame(target.slot);
+                replacedWrongFrame = true;
               }
             }
-            if (!/FLOW_TIMEOUT|FLOW_UPLOAD_NOT_INDEXED|FLOW_UPLOAD_PICKER_NOT_READY/.test(String(error?.message || error))) throw error;
+            if (!replacedWrongFrame && !/FLOW_TIMEOUT|FLOW_UPLOAD_NOT_INDEXED|FLOW_UPLOAD_PICKER_NOT_READY/.test(String(error?.message || error))) throw error;
             if (attempt < 2) {
               console.warn("[AI Workflow Studio] Rechecking missing Flow input", { slot: target.slot, attempt: attempt + 1 });
               const search = this.assetSearch();
@@ -432,6 +468,7 @@
                 search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
                 await this.wait(() => !this.assetSearch(), "close stale Flow asset picker", 5e3);
               }
+              await this.pause(1e3 * (attempt + 1));
             }
           }
         }
@@ -501,6 +538,12 @@
       return label;
     }
     static async openPicker(slot) {
+      const previous = this.assetSearch();
+      if (previous) {
+        previous.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+        await this.wait(() => !this.assetSearch(), "previous frame picker closed", 1e4);
+      }
+      await this.pause();
       const composer = this.composer();
       if (slot === "reference") {
         const trigger = this.button(["Th\xEAm th\xE0nh ph\u1EA7n v\xE0o \xF4 nh\u1EADp c\xE2u l\u1EC7nh", "Add to prompt"], composer);
@@ -514,6 +557,7 @@
         empty.click();
       }
       await this.wait(() => this.assetSearch(), "asset picker");
+      await this.pause();
     }
     static async attach(image, slot, upload) {
       const before = this.images().length;
@@ -527,13 +571,6 @@
         );
       }
       await this.openPicker(slot);
-      const stableId = String(image.id || "").replace(/[^a-z0-9_-]/gi, "_");
-      const prefix = "ai-studio-" + stableId + "-";
-      const previousAssetNames = new Set(
-        Array.from(document.querySelectorAll(
-          "flow-grid-tile-container .asset-title,[role=option] .asset-title"
-        )).map((e) => e.textContent?.trim()).filter(Boolean)
-      );
       const uploaded = image.base64 || reuploadAsb ? await upload(image) : null;
       const expectedName = uploaded?.name || preResolvedName;
       if (!expectedName) {
@@ -563,6 +600,7 @@
         activeSearch.dispatchEvent(new Event("input", { bubbles: true }));
       };
       searchByName(expectedName);
+      await this.pause(1e3);
       const expectedSource = isFlowAsbUrl(image.url) && !image.base64 && !reuploadAsb ? canonicalizeFlowMediaUrl(image.url) : this.flowLibraryAssetUrl(expectedName);
       const optionSource = (option2) => {
         const urls = Array.from(option2.querySelectorAll("img")).flatMap((img) => [img.currentSrc, img.src, img.getAttribute("src")]).filter((value) => !!value);
@@ -573,47 +611,21 @@
         const title = e.querySelector(".asset-title")?.textContent?.trim();
         const kind = e.querySelector(".type-subtitle")?.textContent?.trim();
         const correct = title !== void 0 ? title === name && (!kind || ["H\xECnh \u1EA3nh", "Image"].includes(kind)) : label === name || label === name + " H\xECnh \u1EA3nh" || label === name + " Image";
-        return correct && !/Đang tải lên|Uploading/i.test(label) && !e.querySelector("[role=progressbar],mat-progress-spinner") && e.getAttribute("aria-disabled") !== "true" && e.getAttribute("aria-busy") !== "true";
+        return correct && e.isConnected && !e.closest('[hidden],[aria-hidden="true"]') && getComputedStyle(e).display !== "none" && !/Đang tải lên|Uploading/i.test(label) && !e.querySelector("[role=progressbar],mat-progress-spinner") && e.getAttribute("aria-disabled") !== "true" && e.getAttribute("aria-busy") !== "true";
       });
       const findExactOption = (name) => {
         const matches = exactOptions(name);
-        if (expectedSource && matches.some((option2) => !!optionSource(option2))) return matches.find((option2) => optionSource(option2) === expectedSource);
+        if (expectedSource) return matches.find((option2) => optionSource(option2) === expectedSource);
         if (matches.length <= 1) return matches[0];
         if (expectedSource) {
           return matches.find((option2) => optionSource(option2) === expectedSource);
         }
         return void 0;
       };
-      let option;
-      try {
-        option = await this.wait(
-          () => findExactOption(expectedName),
-          "uploaded image " + expectedName,
-          uploaded ? 3e4 : 12e3
-        );
-      } catch (error) {
-        if (!uploaded || !stableId) throw error;
-        searchByName(prefix);
-        try {
-          option = await this.wait(
-            () => Array.from(document.querySelectorAll("[role=option]")).find((e) => {
-              const title = e.querySelector(".asset-title")?.textContent?.trim() || "";
-              const label = (e.textContent || "").trim().replace(/\s+/g, " ");
-              const kind = e.querySelector(".type-subtitle")?.textContent?.trim();
-              return title.startsWith(prefix) && /\.(png|jpe?g|webp)$/i.test(title) && !previousAssetNames.has(title) && (!kind || ["H\xECnh \u1EA3nh", "Image"].includes(kind)) && !/Đang tải lên|Uploading/i.test(label) && !e.querySelector("[role=progressbar],mat-progress-spinner") && e.getAttribute("aria-disabled") !== "true" && e.getAttribute("aria-busy") !== "true";
-            }),
-            "newly uploaded image for " + stableId,
-            3e4
-          );
-        } catch (prefixError) {
-          throw Error(
-            `FLOW_UPLOAD_PICKER_NOT_READY: ${expectedName} was uploaded but did not appear in Flow's selectable image results; refusing to upload it again. (${prefixError?.message || prefixError})`
-          );
-        }
-      }
+      const option = await this.waitStable(() => findExactOption(expectedName), "stable exact Flow image", 45e3);
       const selectedOptionSource = optionSource(option);
-      const pickerNameWasUnique = exactOptions(expectedName).length === 1;
       option.click();
+      await this.pause(1e3);
       const attachedChip = () => {
         if (this.composer().querySelectorAll("flow-video-ingredient-chip").length > beforeVideos) {
           throw Error(
@@ -631,8 +643,13 @@
         "asset selection"
       );
       if (next instanceof HTMLButtonElement) next.click();
-      const chip = await this.wait(attachedChip, "reference attached");
-      await this.wait(() => chip.complete && chip.naturalWidth > 0 && !chip.closest("[aria-busy=true]"), "reference loaded");
+      let chip = await this.wait(attachedChip, "reference attached", 45e3);
+      await this.waitStable(() => {
+        const live = attachedChip();
+        if (!(live instanceof HTMLImageElement) || !live.complete || live.naturalWidth <= 0 || live.closest("[aria-busy=true]")) return false;
+        chip = live;
+        return live.currentSrc || live.src || false;
+      }, "attached image stable after Flow rerender", 45e3);
       if (slot === "reference") {
         const actualSource = chip.currentSrc || chip.src || chip.getAttribute("src") || "";
         if (!isFlowAsbUrl(actualSource)) {

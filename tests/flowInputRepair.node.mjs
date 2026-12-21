@@ -3,6 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 const {FlowV2Driver:D}=await import(process.env.FLOW_REPAIR_DRIVER);
 function fixture(){
+ D.pause=async()=>{};
  const first={id:'first',name:'first.png'},last={id:'last',name:'last.png'};
  const state={first:{identity:first,ready:true},last:null};
  const slots=['first','last'].map(key=>({querySelector:()=>state[key]}));
@@ -37,4 +38,11 @@ test('does not retry a different image or submit a generation',async()=>{
  const f=fixture();let attempts=0;
  D.attach=async()=>{attempts++;throw Error('FLOW_FRAME_MISMATCH');};
  await assert.rejects(D.attachInputs(f.request,async()=>{}),/FLOW_FRAME_MISMATCH/);assert.equal(attempts,1);
+});
+test('replaces only the wrong last-frame thumbnail before retrying',async()=>{
+ const f=fixture();let attempts=0,removed=0;
+ D.removeStaleFrame=async(slot)=>{assert.equal(slot,'last');removed++;f.state.last=null;};
+ D.attach=async(image,slot)=>{attempts++;if(attempts===1){f.state.last={identity:f.first,ready:true};throw Error('FLOW_FRAME_MISMATCH');}f.state.last={identity:image,ready:true};return {slot};};
+ await D.attachInputs(f.request,async()=>{});
+ assert.equal(attempts,2);assert.equal(removed,1);assert.equal(f.state.first.identity,f.first);
 });

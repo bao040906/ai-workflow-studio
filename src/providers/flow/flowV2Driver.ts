@@ -52,6 +52,19 @@ export class FlowV2Driver {
     throw Error('FLOW_TIMEOUT: ' + description);
   }
 
+  static pause(ms = 700) { return new Promise<void>(resolve => setTimeout(resolve, ms)); }
+
+  /** Require the same live DOM result across a quiet interval on slower PCs. */
+  static async waitStable<T>(read: () => T | undefined | null | false, description: string, ms = 45000): Promise<T> {
+    let previous: T | undefined, since = 0;
+    return this.wait(() => {
+      const value = read();
+      if (!value) { previous = undefined; since = 0; return false; }
+      if (value !== previous) { previous = value; since = Date.now(); return false; }
+      return Date.now() - since >= 900 && value;
+    }, description, ms);
+  }
+
   static selected(e: Element) {
     return e.getAttribute('aria-checked') === 'true' || e.getAttribute('aria-selected') === 'true' ||
       e.getAttribute('aria-pressed') === 'true' || e.getAttribute('data-state') === 'checked';
@@ -346,6 +359,19 @@ export class FlowV2Driver {
     await this.wait(() => !chip.isConnected || !chip.contains(chipImage), `remove stale Flow reference ${index + 1}`, 5000);
   }
 
+  static async removeStaleFrame(slot: 'first' | 'last'): Promise<void> {
+    const frame = this.composer().querySelectorAll<HTMLElement>('.frame-trigger')[slot === 'first' ? 0 : 1];
+    if (!frame?.querySelector('img')) return;
+    const remove = Array.from(frame.querySelectorAll<HTMLElement>('button,[role="button"]')).find(control =>
+      /^(remove|delete|clear|close|cancel|remove (?:start|end|first|last) (?:image|frame)|xóa|xoá|gỡ)(?:\s|$)/i.test(
+        [control.getAttribute('aria-label'), control.getAttribute('title'), control.textContent].filter(Boolean).join(' ').trim()
+      ));
+    if (!remove) throw this.frameMismatch(slot);
+    remove.click();
+    await this.wait(() => !this.composer().querySelectorAll('.frame-trigger')[slot === 'first' ? 0 : 1]?.querySelector('img'), 'remove incorrect ' + slot + ' frame', 10000);
+    await this.pause();
+  }
+
   static assertFramesReady(request: any) {
     if (!request.frames) return;
     const slots = Array.from(this.composer().querySelectorAll<HTMLElement>('.frame-trigger'));
@@ -462,7 +488,8 @@ export class FlowV2Driver {
         if (!this.attachmentReady(target.slot, target.index)) return;
         const chip = target.slot==='reference'?this.images(this.composer())[target.index]:this.composer().querySelectorAll<HTMLElement>('.frame-trigger')[target.slot==='first'?0:1]?.querySelector<HTMLImageElement>('img');
         if (chip && !this.referenceMatches(target.image, chip)) {
-          await this.removeStaleReference(chip, target.index);
+          if (target.slot === 'reference') await this.removeStaleReference(chip, target.index);
+          else await this.removeStaleFrame(target.slot);
         }
       };
       if (this.attachmentReady(target.slot, target.index)) {
@@ -485,14 +512,22 @@ export class FlowV2Driver {
           break;
         } catch (error: any) {
           lastError = error;
+          let replacedWrongFrame = false;
           if (readyMatchesRequest()) { repaired = true; break; }
           if (attachmentPresent(target.slot, target.index)) {
             // Selection may have succeeded before a slow thumbnail rerender.
             // Wait for that exact slot instead of inserting another image.
             try { await this.wait(readyMatchesRequest, 'Flow ' + target.slot + ' still loading', 20000); repaired = true; break; }
-            catch { throw error; }
+            catch {
+              // A slow picker can reuse the previous slot's selected item.
+              // Replace only a loaded, demonstrably wrong frame using its own
+              // explicit remove control; never clear the other verified frame.
+              if (target.slot === 'reference' || !this.attachmentReady(target.slot, target.index)) throw error;
+              await this.removeStaleFrame(target.slot);
+              replacedWrongFrame = true;
+            }
           }
-          if (!/FLOW_TIMEOUT|FLOW_UPLOAD_NOT_INDEXED|FLOW_UPLOAD_PICKER_NOT_READY/.test(String(error?.message || error))) throw error;
+          if (!replacedWrongFrame && !/FLOW_TIMEOUT|FLOW_UPLOAD_NOT_INDEXED|FLOW_UPLOAD_PICKER_NOT_READY/.test(String(error?.message || error))) throw error;
           if (attempt < 2) {
             console.warn('[AI Workflow Studio] Rechecking missing Flow input', {slot: target.slot, attempt: attempt + 1});
             // Close only the asset picker left by this attachment attempt.
@@ -501,6 +536,7 @@ export class FlowV2Driver {
               search.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', code:'Escape', bubbles:true}));
               await this.wait(() => !this.assetSearch(), 'close stale Flow asset picker', 5000);
             }
+            await this.pause(1000 * (attempt + 1));
           }
         }
       }
@@ -599,6 +635,13 @@ export class FlowV2Driver {
   }
 
   static async openPicker(slot: 'reference' | 'first' | 'last') {
+    // Do not let the previous frame's overlay capture the next frame click.
+    const previous = this.assetSearch();
+    if (previous) {
+      previous.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', code:'Escape', bubbles:true}));
+      await this.wait(() => !this.assetSearch(), 'previous frame picker closed', 10000);
+    }
+    await this.pause();
     const composer = this.composer();
     if (slot === 'reference') {
       const trigger = this.button(['Thêm thành phần vào ô nhập câu lệnh', 'Add to prompt'], composer);
@@ -613,6 +656,7 @@ export class FlowV2Driver {
     }
     // Flow's current picker is a CDK overlay without role=listbox, including when empty.
     await this.wait(() => this.assetSearch(), 'asset picker');
+    await this.pause();
   }
 
   static async attach(
@@ -635,16 +679,6 @@ export class FlowV2Driver {
     }
 
     await this.openPicker(slot);
-    const stableId = String(image.id || '').replace(/[^a-z0-9_-]/gi, '_');
-    const prefix = 'ai-studio-' + stableId + '-';
-    const previousAssetNames = new Set(
-      Array.from(document.querySelectorAll<HTMLElement>(
-        'flow-grid-tile-container .asset-title,[role=option] .asset-title'
-      ))
-        .map((e) => e.textContent?.trim())
-        .filter(Boolean) as string[]
-    );
-
     const uploaded = image.base64 || reuploadAsb ? ((await upload(image)) as { name?: string } | null) : null;
     const expectedName = uploaded?.name || preResolvedName;
     if (!expectedName) {
@@ -682,6 +716,8 @@ export class FlowV2Driver {
     };
 
     searchByName(expectedName);
+    // Flow debounces search; old results/selection can remain during that delay.
+    await this.pause(1000);
 
     const expectedSource = isFlowAsbUrl(image.url) && !image.base64 && !reuploadAsb
       ? canonicalizeFlowMediaUrl(image.url!)
@@ -704,6 +740,8 @@ export class FlowV2Driver {
             : label === name || label === name + ' Hình ảnh' || label === name + ' Image';
         return (
           correct &&
+          e.isConnected && !e.closest('[hidden],[aria-hidden="true"]') &&
+          getComputedStyle(e).display !== 'none' &&
           !/Đang tải lên|Uploading/i.test(label) &&
           !e.querySelector('[role=progressbar],mat-progress-spinner') &&
           e.getAttribute('aria-disabled') !== 'true' &&
@@ -713,7 +751,7 @@ export class FlowV2Driver {
 
     const findExactOption = (name: string) => {
       const matches = exactOptions(name);
-      if (expectedSource && matches.some(option => !!optionSource(option))) return matches.find((option) => optionSource(option) === expectedSource);
+      if (expectedSource) return matches.find((option) => optionSource(option) === expectedSource);
       if (matches.length <= 1) return matches[0];
 
       // Flow can show several generated assets with the same prompt-derived
@@ -725,47 +763,12 @@ export class FlowV2Driver {
       return undefined;
     };
 
-    let option: HTMLElement;
-    try {
-      option = await this.wait(
-        () => findExactOption(expectedName),
-        'uploaded image ' + expectedName,
-        uploaded ? 30000 : 12000
-      );
-    } catch (error) {
-      if (!uploaded || !stableId) throw error;
-      searchByName(prefix);
-      try {
-        option = await this.wait(
-          () =>
-            Array.from(document.querySelectorAll<HTMLElement>('[role=option]')).find((e) => {
-              const title = e.querySelector('.asset-title')?.textContent?.trim() || '';
-              const label = (e.textContent || '').trim().replace(/\s+/g, ' ');
-              const kind = e.querySelector('.type-subtitle')?.textContent?.trim();
-              return (
-                title.startsWith(prefix) &&
-                /\.(png|jpe?g|webp)$/i.test(title) &&
-                !previousAssetNames.has(title) &&
-                (!kind || ['Hình ảnh', 'Image'].includes(kind)) &&
-                !/Đang tải lên|Uploading/i.test(label) &&
-                !e.querySelector('[role=progressbar],mat-progress-spinner') &&
-                e.getAttribute('aria-disabled') !== 'true' &&
-                e.getAttribute('aria-busy') !== 'true'
-              );
-            }),
-          'newly uploaded image for ' + stableId,
-          30000
-        );
-      } catch (prefixError: any) {
-        throw Error(
-          `FLOW_UPLOAD_PICKER_NOT_READY: ${expectedName} was uploaded but did not appear in Flow's selectable image results; refusing to upload it again. (${prefixError?.message || prefixError})`
-        );
-      }
-    }
-
+    // Exact name plus source, held stable after search debounce. A broad prefix
+    // can silently reuse the first frame, so never fall back to its first match.
+    const option = await this.waitStable(() => findExactOption(expectedName), 'stable exact Flow image', 45000);
     const selectedOptionSource = optionSource(option);
-    const pickerNameWasUnique = exactOptions(expectedName).length === 1;
     option.click();
+    await this.pause(1000);
     const attachedChip = () => {
       if (this.composer().querySelectorAll('flow-video-ingredient-chip').length > beforeVideos) {
         throw Error(
@@ -789,8 +792,13 @@ export class FlowV2Driver {
       'asset selection'
     );
     if (next instanceof HTMLButtonElement) next.click();
-    const chip = await this.wait(attachedChip, 'reference attached');
-    await this.wait(() => chip.complete && chip.naturalWidth > 0 && !chip.closest('[aria-busy=true]'), 'reference loaded');
+    let chip = await this.wait(attachedChip, 'reference attached', 45000);
+    await this.waitStable(() => {
+      const live = attachedChip();
+      if (!(live instanceof HTMLImageElement) || !live.complete || live.naturalWidth <= 0 || live.closest('[aria-busy=true]')) return false;
+      chip = live;
+      return live.currentSrc || live.src || false;
+    }, 'attached image stable after Flow rerender', 45000);
     if (slot === 'reference') {
       const actualSource = chip.currentSrc || chip.src || chip.getAttribute('src') || '';
       if (!isFlowAsbUrl(actualSource)) {
