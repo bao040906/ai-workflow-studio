@@ -50,22 +50,18 @@ export async function fileAgentAction(action, request) {
   if (action === 'choose-directory') {
     if (process.platform !== 'win32') throw Error('Folder picker hiện hỗ trợ Windows; nhập đường dẫn thư mục thủ công.');
     const powershell = path.join(process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const scripts = [
-      `$ErrorActionPreference = 'Stop'; try { $shell = New-Object -ComObject Shell.Application; $folder = $shell.BrowseForFolder(0, 'AI Workflow Studio - Chon thu muc luu video', 0, 0); if ($folder -and $folder.Self.Path) { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [Console]::Write($folder.Self.Path) } } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }`,
-      `$ErrorActionPreference = 'Stop'; try { Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; try { $d.Description = 'AI Workflow Studio - Chon thu muc luu video'; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [Console]::Write($d.SelectedPath) } } finally { $d.Dispose() } } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }`,
-    ];
+    const script = `$ErrorActionPreference = 'Stop'; try { Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::EnableVisualStyles(); $d = New-Object System.Windows.Forms.FolderBrowserDialog; try { $d.Description = 'AI Workflow Studio - Chon thu muc luu video'; $d.ShowNewFolderButton = $true; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [Console]::Write($d.SelectedPath) } } finally { $d.Dispose() } } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }`;
     let stdout = '';
-    const failures = [];
-    for (const script of scripts) {
-      try {
-        ({ stdout } = await exec(powershell, ['-NoLogo', '-NoProfile', '-STA', '-Command', script], { windowsHide: true, timeout: 180000, maxBuffer: 64 * 1024, encoding: 'utf8' }));
-        break;
-      } catch (error) {
-        const detail = String(error?.stderr || error?.stdout || '').trim().slice(0, 140);
-        failures.push(detail || String(error?.code || error?.message || 'unknown error').slice(0, 80));
-      }
+    try {
+      // The picker is a real desktop window. Do not hide its PowerShell host or
+      // the modal dialog can be stranded behind the browser/desktop, leaving the
+      // HTTP request open until both sides time out.
+      ({ stdout } = await exec(powershell, ['-NoLogo', '-NoProfile', '-STA', '-Command', script], { windowsHide: false, timeout: 150000, maxBuffer: 64 * 1024, encoding: 'utf8' }));
+    } catch (error) {
+      if (error?.code === 'ETIMEDOUT') throw Error('Hộp thoại chọn thư mục Windows không phản hồi. Nếu hộp thoại đang khuất, dùng Alt+Tab để mở; sau đó thử lại.');
+      const detail = String(error?.stderr || error?.stdout || error?.message || 'unknown error').trim().replace(/[\r\n]+/g, ' ').slice(0, 180);
+      throw Error(`Không mở được hộp thoại chọn thư mục Windows: ${detail}`);
     }
-    if (failures.length === scripts.length) throw Error(`FOLDER_PICKER_FAILED: ${failures.join(' | ').slice(0, 220)}`);
     if (!stdout.trim()) return { cancelled: true };
     return { directory: await validateOutputDirectory(stdout.trim()) };
   }
