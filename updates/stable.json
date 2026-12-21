@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "app": "ai-workflow-studio",
-  "version": "1.6.146",
-  "notes": "Hiển thị rõ trạng thái khóa bridge đã lưu và kết nối; kiểm tra cấu hình ngay khi lưu.",
+  "version": "1.6.147",
+  "notes": "Sửa hộp thoại chọn thư mục lưu video trên Windows, thêm phương án dự phòng và hiển thị lỗi cụ thể.",
   "files": [
     {
       "path": "bridge/aninail-shopify.mjs",
@@ -26,8 +26,8 @@
     },
     {
       "path": "bridge/file-agent.mjs",
-      "bytes": 4733,
-      "sha256": "32fd6e0a7ac8d5f39b63ce4f8774763d13c26b1d8f21ea64f4678069153c70cc"
+      "bytes": 6001,
+      "sha256": "5a3f9c0f924f846d7615122f408c0cc35465fa1878d139dc7bcf10022465cb3c"
     },
     {
       "path": "bridge/package.json",
@@ -37,7 +37,7 @@
     {
       "path": "bridge/release-info.json",
       "bytes": 54,
-      "sha256": "ab3c509f7456f64daf619bf5c24da185ba543af58d9bec1788422da947570e47"
+      "sha256": "7b535cbf2db286e549a50a0b32f70d9b6287a1e854dbd91b1329551b054e1b47"
     },
     {
       "path": "bridge/shopify-catalog.mjs",
@@ -47,7 +47,7 @@
     {
       "path": "bridge/updater.mjs",
       "bytes": 11699,
-      "sha256": "675b6758f9f69c3aeb4d1cac0a4232df83dfcb223c6e931da773825cbf441e33"
+      "sha256": "1f86ffe2071aa4b7a2c801e9df54fa96f204e31e6409269586c5fadc8ac80791"
     },
     {
       "path": "bridge/video-editor.mjs",
@@ -197,7 +197,7 @@
     {
       "path": "extension/manifest.json",
       "bytes": 2476,
-      "sha256": "9e446ffce308076337f3137f3c759e0ca8037f0f3dae1d215c265c3b6554fc0b"
+      "sha256": "7aa4caecb7502f9d1b848d4378b5655258ebf15290b9b9630229a322fe96375c"
     },
     {
       "path": "extension/settings.html",
@@ -220,5 +220,5 @@
       "sha256": "f6bd28ed73dd18203e016035e066b870fd5264715259f878de7b87542b6ed8d7"
     }
   ],
-  "commit": "cccc3d19e617a7ae0f30e8006ccc68910f29993e"
+  "commit": "9bfb87e10d0eb4e5f3409c2fcbe17102b960b149"
 }
