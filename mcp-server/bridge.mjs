@@ -527,7 +527,12 @@ export const server = http.createServer((req, res) => {
 
     if(isUpdateRoute){handleUpdates(req,res,pathname,{
       assertIdle:()=>{if(isEditorRunning()||isFileAgentBusy())throw Error('UPDATE_AGENTS_BUSY');},
-      restart:()=>{server.close(()=>{const child=spawn(process.execPath,[__filename],{cwd:__dirname,env:process.env,detached:true,windowsHide:true,stdio:'ignore'});child.unref();process.exit(0);});server.closeIdleConnections?.();}
+      restart:()=>{server.close(()=>{
+        const logdir=path.join(__dirname,'.aiws-updater');fs.mkdirSync(logdir,{recursive:true});const log=fs.openSync(path.join(logdir,'bridge.log'),'a');
+        const child=spawn(process.execPath,[__filename],{cwd:__dirname,env:process.env,detached:true,windowsHide:true,stdio:['ignore',log,log]});fs.closeSync(log);
+        try{const marker=path.join(__dirname,'..','bridge-process.json'),record=JSON.parse(fs.readFileSync(marker,'utf8'));if(record.pid===process.pid&&path.resolve(record.bridge).toLowerCase()===__filename.toLowerCase())fs.writeFileSync(marker,JSON.stringify({...record,pid:child.pid},null,2));}catch{}
+        child.unref();process.exit(0);
+      });server.closeIdleConnections?.();}
     });return;}
     if (isFileAgentRoute) { handleFileAgent(req, res, pathname); return; }
     if (isPipelineRoute) {
