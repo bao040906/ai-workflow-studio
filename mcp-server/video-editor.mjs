@@ -33,8 +33,18 @@ export async function chooseEditorImage(selectedPath){
  if(chosen!==undefined&&(typeof chosen!=='string'||!path.isAbsolute(chosen)))throw Error('A2_CHOOSE_IMAGE');
  if(!chosen){
  if(process.platform!=='win32')throw Error('A2_IMAGE_PICKER_WINDOWS_REQUIRED');
- const script=`Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.OpenFileDialog; $d.Title='Agent 2 - Chon anh chen vao video'; $d.Filter='Images|*.png;*.jpg;*.jpeg;*.webp'; $d.Multiselect=$false; if($d.ShowDialog() -eq 'OK'){[Console]::OutputEncoding=[System.Text.Encoding]::UTF8;[Console]::Write($d.FileName)}; $d.Dispose()`;
- const {stdout}=await exec('powershell.exe',['-NoProfile','-STA','-Command',script],{windowsHide:true,timeout:180000});
+ const script=`$ErrorActionPreference='Stop'; try { Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Application]::EnableVisualStyles(); $d=New-Object System.Windows.Forms.OpenFileDialog; try { $d.Title='Agent 2 - Chon anh chen vao video'; $d.Filter='Images|*.png;*.jpg;*.jpeg;*.webp'; $d.Multiselect=$false; if($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK){[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);[Console]::Write($d.FileName)} } finally { $d.Dispose() } } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }`;
+ let stdout='';
+ const powershell=path.join(process.env.SystemRoot||process.env.WINDIR||'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
+ try {
+  // OpenFileDialog is owned by the PowerShell process. Keep its host visible so
+  // Windows does not strand the modal picker behind Chrome with the request open.
+  ({stdout}=await exec(powershell,['-NoLogo','-NoProfile','-STA','-Command',script],{windowsHide:false,timeout:150000,maxBuffer:64*1024,encoding:'utf8'}));
+ } catch(error) {
+  if(error?.code==='ETIMEDOUT')throw Error('Hộp thoại chọn ảnh Windows không phản hồi. Nếu hộp thoại đang khuất, dùng Alt+Tab để mở; sau đó thử lại.');
+  const detail=String(error?.stderr||error?.stdout||error?.message||'unknown error').trim().replace(/[\x0a\x0d]+/g,' ').slice(0,180);
+  throw Error('Không mở được hộp thoại chọn ảnh Windows: '+detail);
+ }
  if(!stdout.trim())return {cancelled:true};
  chosen=stdout.trim();
  }
