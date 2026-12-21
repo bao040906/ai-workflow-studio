@@ -1,5 +1,5 @@
 (() => {
-  const BRIDGE_VERSION = "1.6.107";
+  const BRIDGE_VERSION = "1.6.143";
   const allowedOrigins = [
     "https://ai-workflow-studio-canvas.ngocjbaor-1619.chatgpt.site",
     "http://127.0.0.1:5174"
@@ -15,7 +15,7 @@
 
   const callExtension = (action, payload) => new Promise((resolve, reject) => {
     const requestId = `canvas-${Date.now()}-${++sequence}`;
-    const timeoutMs = action === "FLOW_WEB_SUBMIT" ? 120000 : action === "FLOW_WEB_POLL" ? 90000 : 30000;
+    const timeoutMs = /^A2_AGENT_/.test(action) ? 1000000 : /^A1_AGENT_/.test(action) ? 240000 : action === "FLOW_WEB_SUBMIT" ? 120000 : action === "FLOW_WEB_POLL" ? 90000 : 30000;
     const timer = setTimeout(() => {
       pending.delete(requestId);
       reject(new Error(
@@ -49,19 +49,15 @@
       if (queryUrl.includes("flow.google.com")) {
         const status = await callExtension("FLOW_WEB_STATUS").catch(() => null);
         const resolvedId = typeof status?.tabId === "number" ? status.tabId : virtualFlowTabId;
-        return [{ id: resolvedId, active: true, url: status?.projectId ? "https://flow.google.com/project/" + encodeURIComponent(status.projectId) : "https://flow.google.com/" }];
+        return [{ id: resolvedId, active: true, url: "https://flow.google.com/" }];
       }
       return existingTabs?.query ? existingTabs.query(queryInfo) : [];
     },
     async sendMessage(tabId, message) {
       const action = message?.action;
-      if (action === "RESET_FLOW_CONTEXT") return callExtension("FLOW_WEB_STATUS", {rebind:true});
       if (action === "POLL_FLOW_RESULT") {
         const handle = message?.payload?.handle || message?.payload;
         return callExtension("FLOW_WEB_POLL", handle);
-      }
-      if (action === "READ_FLOW_IMAGE") {
-        return callExtension("FLOW_WEB_READ_IMAGE", message?.payload);
       }
       if (tabId !== virtualFlowTabId && typeof tabId !== "number") {
         if (existingTabs?.sendMessage) return existingTabs.sendMessage(tabId, message);
@@ -71,7 +67,7 @@
         const status = await callExtension("FLOW_WEB_STATUS");
         return status?.ready && status?.authenticated
           ? {
-              projectId: status.projectId,
+              projectId: "connected",
               editorPresent: true,
               tabId: status.tabId,
               extensionId: status.extensionId,
@@ -111,6 +107,7 @@
     window.__AIWS_BRIDGE_VERSION__ = BRIDGE_VERSION;
   };
 
+  window.aiwsAgent = { request: callExtension };
   installFacade();
 
   // Prevent legacy /assets/bridge.js from overwriting our upgraded chrome.tabs bridge
@@ -124,4 +121,49 @@
     }
   }
   queueMicrotask(installFacade);
+
+  const automationOperations = new Set(["validateProductTemplate", "addProductWorkflow", "startProductBatch", "getA1ProductBranches"]);
+  const waitForCanvasApi = async () => {
+    const deadline = Date.now() + 30000;
+    while (!window.aiwsCanvas && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    if (!window.aiwsCanvas) throw new Error("A1_CANVAS_API_NOT_READY");
+    return window.aiwsCanvas;
+  };
+  window.addEventListener("message", async event => {
+    if (event.source !== window || event.origin !== targetOrigin) return;
+    const message = event.data;
+    if (message?.source !== "AIWS_CANVAS_AUTOMATION_REQUEST" || typeof message.requestId !== "string") return;
+    try {
+      if (!automationOperations.has(message.operation)) throw new Error("A1_CANVAS_ACTION_REJECTED");
+      const api = await waitForCanvasApi();
+      let result;
+      if (message.operation === "validateProductTemplate") {
+        if (!message.payload || !["flow", "muse"].includes(message.payload.provider)) {
+          throw new Error("A1_CANVAS_PROVIDER_INVALID");
+        }
+        result = api.validateProductTemplate(message.payload.provider);
+      } else if (message.operation === "getA1ProductBranches") {
+        result = api.getA1ProductBranches();
+      } else if (message.operation === "addProductWorkflow") {
+        if (!message.payload || typeof message.payload !== "object" || typeof message.payload.imageDataUrl !== "string") {
+          throw new Error("A1_CANVAS_PRODUCT_INVALID");
+        }
+        result = await api.addProductWorkflow(message.payload);
+      } else {
+        if (!Array.isArray(message.payload?.nodeIds) || !message.payload.nodeIds.every(id => typeof id === "string")) {
+          throw new Error("A1_CANVAS_NODE_LIST_INVALID");
+        }
+        result = await api.startProductBatch(message.payload.nodeIds);
+      }
+      window.postMessage({ source: "AIWS_CANVAS_AUTOMATION_RESPONSE", requestId: message.requestId, result }, targetOrigin);
+    } catch (error) {
+      window.postMessage({
+        source: "AIWS_CANVAS_AUTOMATION_RESPONSE",
+        requestId: message.requestId,
+        error: String(error?.message || error).slice(0, 500),
+      }, targetOrigin);
+    }
+  });
 })();

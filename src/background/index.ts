@@ -1,11 +1,9 @@
-import { attachFlowFileInPage, encodeFlowImage, isFlowAsbUrl, readFlowAsbImageInPage } from '../providers/flow/mediaTransport';
+import {agentAction,tickFileAgent,restoreFileAgentWatch} from '../integrations/fileAgent/worker';
+import { attachFlowFileInPage, normalizeFlowUploadResult, readFlowAsbImageInPage, readFlowFileAttachStatusInPage } from '../providers/flow/mediaTransport';
 import {activateFlowGenerate} from '../providers/flow/activateGenerate';
 import {activateNativeFlowGenerate,nativeFlowProjectUrl} from '../providers/flow/nativeGenerate';
-import {exportFlowVideoInPage,observeFlowExport,readFlowExportVideoInPage} from '../providers/flow/exportVideo';
-import {activateProviderTab} from '../providers/activateProviderTab';
-import {isFlowExportToken} from '../providers/flow/exportToken';
-import {readFlowVideoPreviewInPage} from '../providers/flow/videoPreview';
-import {readFlowVideoBytes} from '../providers/flow/readVideoBytes';
+import {activateNativeFlowUpload} from '../providers/flow/nativeUpload';
+import {exportFlowVideoInPage,observeFlowExport,observeNamedFlowExport} from '../providers/flow/exportVideo';
 /**
  * Chrome Extension Manifest V3 Background Service Worker
  * Coordinates background queues, watchdog reconciliation, tab communications, and MCP sync.
@@ -16,7 +14,6 @@ import { mcpConsumer } from '../integrations/mcpConsumer';
 import { db } from '../storage/db';
 import {FlowAdapter} from '../providers/flowAdapter';
 import {MuseAdapter} from '../providers/museAdapter';
-import { submitProductJob } from '../pipeline/productJobDispatcher';
 import { pipelineRunStore } from '../pipeline/pipelineRunStore';
 
 const MCP_BRIDGE_URL = 'http://127.0.0.1:8765';
@@ -38,7 +35,6 @@ chrome.runtime.onMessageExternal.addListener((message,sender,sendResponse)=>{
   const task=action==='FLOW_WEB_STATUS'?webFlowAdapter.getStatus(message.payload)
     :action==='FLOW_WEB_SUBMIT'?webFlowAdapter.submit(message.payload)
     :action==='FLOW_WEB_POLL'?webFlowAdapter.getJobStatus(message.payload)
-    :action==='FLOW_WEB_READ_IMAGE'?webFlowAdapter.getImageDataUrl(message.payload?.url, message.payload?.tabId).then(dataUrl=>({success:true,dataUrl}))
     :action==='MUSE_WEB_STATUS'?webMuseAdapter.getStatus(message.payload)
     :action==='MUSE_WEB_SUBMIT'?webMuseAdapter.submit(message.payload)
     :action==='MUSE_WEB_POLL'?webMuseAdapter.getJobStatus(message.payload)
@@ -63,6 +59,8 @@ if (typeof chrome !== 'undefined' && chrome.runtime) {
   chrome.runtime.onStartup?.addListener(performColdStartRecovery);
   chrome.runtime.onInstalled?.addListener(() => {
     performColdStartRecovery();
+    void chrome.tabs.query({url:['https://ai-workflow-studio-canvas.ngocjbaor-1619.chatgpt.site/*','http://127.0.0.1:5174/*']}).then(tabs=>Promise.all(tabs.filter(t=>t.id&&/\/canvas(?:\.html)?(?:[?#]|$)/.test(t.url||'')).map(tab=>chrome.scripting.executeScript({target:{tabId:tab.id!},files:['canvas-bridge-content.js']})))).catch(console.warn);
+    void chrome.tabs.query({url:'https://flow.google.com/project/*'}).then(tabs=>Promise.all(tabs.filter(t=>t.id).map(tab=>chrome.scripting.executeScript({target:{tabId:tab.id!},files:['content.js']})))).catch(console.warn);
     console.log('[Background] AI Workflow Studio installed.');
     try {
       if (chrome.sidePanel?.setPanelBehavior) {
@@ -96,62 +94,37 @@ export async function syncMCPBridgeTasks() {
 }
 
 // Runtime Message Router
-chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener(function handleRuntimeMessage(message, sender, sendResponse): boolean | void {
   const { action, payload } = message || {};
 
+  if (/^(A1|A2)_AGENT_/.test(action || '') && sender.id === chrome.runtime.id && sender.url?.startsWith('chrome-extension://'+chrome.runtime.id+'/')) {
+    if(action==='A2_AGENT_EXPORT') return handleRuntimeMessage({action:'PIPELINE_EXPORT_APPROVED_1080',payload},sender,sendResponse);
+    agentAction(action,payload).then(result=>sendResponse({success:true,...result})).catch(error=>sendResponse({success:false,error:error.message}));return true;
+  }
   switch (action) {
-    case 'ACTIVATE_PROVIDER_TAB': {
-      const provider=sender.url?.startsWith('https://flow.google.com/')?'flow':
-        sender.url&&/^https:\/\/(?:[^/]+\.)?muse\.ai\//i.test(sender.url)?'muse':null;
-      if(!sender.tab?.id||!provider){sendResponse({success:false,error:'PROVIDER_ACTIVATION_INVALID_SENDER'});return false;}
-      activateProviderTab(sender.tab.id,provider,payload?.projectId)
-        .then(()=>sendResponse({success:true})).catch(error=>sendResponse({success:false,error:error.message}));
-      return true;
-    }
-    case 'FLOW_READ_VIDEO_PREVIEW': {
-      if (!sender.tab?.id || !sender.url?.startsWith('https://flow.google.com/') || !isFlowExportToken(payload?.token)) {
-        sendResponse({success:false,error:'FLOW_VIDEO_PREVIEW_INVALID_SENDER'}); return false;
-      }
-      chrome.scripting.executeScript({target:{tabId:sender.tab.id},world:'MAIN',func:readFlowVideoPreviewInPage,args:[payload.token]})
-        .then(async results => {
-          const result=results[0]?.result;
-          if(result?.dataUrl) {sendResponse({success:true,...result});return;}
-          if(!result?.sourceUrl) throw Error('FLOW_VIDEO_PREVIEW_SOURCE_MISSING');
-          try {sendResponse({success:true,...await readFlowVideoBytes(result.sourceUrl)});}
-          catch(error:any) {throw Error((result.readError||'FLOW_VIDEO_PAGE_READ_FAILED')+'; '+error.message);}
-        })
-        .catch(error => sendResponse({success:false,error:error.message}));
-      return true;
-    }
     case 'FLOW_EXPORT_VIDEO': {
-      if(!sender.tab?.id||!sender.url?.startsWith('https://flow.google.com/')||!isFlowExportToken(payload?.token)){sendResponse({success:false,error:'FLOW_EXPORT_INVALID_SENDER'});return false;}
+      if(!sender.tab?.id||!sender.url?.startsWith('https://flow.google.com/')||!/^snap_[\w-]+$/.test(payload?.token||'')){sendResponse({success:false,error:'FLOW_EXPORT_INVALID_SENDER'});return false;}
       const key=sender.tab.id+':'+payload.token;
       if(!flowExports.has(key)){
         if(flowExports.size>=100){sendResponse({success:false,error:'FLOW_EXPORT_SESSION_LIMIT'});return false;}
         const tabId=sender.tab.id;
-        const exportTask=observeFlowExport(tabId,payload.title,async()=>{
-          await activateProviderTab(tabId,'flow',payload.projectId);
-          const native=chrome.runtime.getManifest().permissions?.includes('debugger');
-          const results=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:exportFlowVideoInPage,args:[payload.token,!!native]});
+        const observeExport=payload.original?observeNamedFlowExport:observeFlowExport;
+        const exportTask=observeExport(tabId,payload.title,async()=>{
+          const native=!payload.original && chrome.runtime.getManifest().permissions?.includes('debugger');
+          const results=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:exportFlowVideoInPage,args:[payload.token,!!native,!!payload.original]});
           // exportFlowVideoInPage has already opened Download > 1080p and
           // validated that the option is available. The native driver performs
           // its own stricter live DOM/visibility/project checks immediately
           // before clicking it. Do not gate that real click on a serialized
           // readiness flag: Flow can rerender its React menu between the two
           // script injections and make that flag stale or absent.
-          const choice=results[0]?.result;
-          if(!choice?.requestedResolution)throw Error('FLOW_EXPORT_QUALITY_MISSING');
-          if(native)await activateNativeFlowGenerate(tabId,nativeFlowProjectUrl(sender.url!,payload.projectId),payload.token,choice.requestedResolution);
-          return choice;
+          if(native)await activateNativeFlowGenerate(tabId,nativeFlowProjectUrl(sender.url!,payload.projectId),payload.token);
+          return results;
         });
         flowExports.set(key,exportTask);
         void exportTask.catch(()=>flowExports.delete(key));
       }
-      flowExports.get(key)!.then(async receipt=>{
-        const [read]=await chrome.scripting.executeScript({target:{tabId:sender.tab!.id!},world:'MAIN',func:readFlowExportVideoInPage,args:[receipt.url]});
-        if(!read?.result?.dataUrl)throw Error('FLOW_EXPORT_READ_FAILED');
-        sendResponse({success:true,receipt:{...receipt,dataUrl:read.result.dataUrl,mimeType:read.result.mimeType}});
-      }).catch(error=>sendResponse({success:false,error:error.message}));return true;
+      flowExports.get(key)!.then(receipt=>sendResponse({success:true,receipt})).catch(error=>sendResponse({success:false,error:error.message}));return true;
     }
     case 'FLOW_ACTIVATE_GENERATE': {
       if(!sender.tab?.id||!sender.url?.startsWith('https://flow.google.com/')){sendResponse({success:false,error:'FLOW_ACTIVATION_INVALID_SENDER'});return false;}
@@ -160,7 +133,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if(useDebugger){
         let targetUrl:string;
         try{targetUrl=nativeFlowProjectUrl(sender.url,payload?.projectId);}catch(error:any){sendResponse({success:false,error:error.message});return false;}
-        activateNativeFlowGenerate(sender.tab.id,targetUrl).then(result=>{
+        activateNativeFlowGenerate(sender.tab.id,targetUrl,undefined,payload?.prompt).then(result=>{
           console.info('[Background Flow] Native generate result',JSON.stringify({tabId:sender.tab?.id,attempted:result.attempted}));
           sendResponse({success:result.attempted});
         }).catch(error=>{
@@ -187,21 +160,40 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (!sender.tab?.id || !sender.url?.startsWith('https://flow.google.com/')) {
         sendResponse({success:false,error:'FLOW_UPLOAD_INVALID_SENDER'}); return false;
       }
-      (async()=>{
-        let file=payload?.file;
-        // Hosted Canvas can send an image URL without bytes. Normalize that URL
-        // in the extension worker (which has host permissions), then pass the
-        // resulting bytes through Flow's normal upload control. /asb/ assets
-        // remain read from the authenticated Flow page by FLOW_READ_ASB_IMAGE.
-        if(!file?.base64 && typeof file?.url==='string' && !isFlowAsbUrl(file.url)) {
-          file=await encodeFlowImage(file);
-        }
-        const results=await chrome.scripting.executeScript({target:{tabId:sender.tab!.id!},world:'MAIN',func:attachFlowFileInPage,args:[file]});
-        // Chrome may report a successful page-world file-input dispatch without
-        // forwarding its return value. Preserve the filename generated during
-        // normalization so the Flow picker can find the uploaded image.
-        sendResponse({success:true,result:results[0]?.result || {name:file.name}});
-      })().catch(error=>sendResponse({success:false,error:error?.message||String(error)}));
+      const tabId=sender.tab.id;
+      const uploadId=`aiws-flow-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      // Flow's file upload control can silently ignore synthetic file input
+      // changes while its project tab is backgrounded. Bring the exact sender
+      // tab forward before invoking the ordinary page upload flow.
+      chrome.tabs.update(tabId,{active:true},()=>{
+        const activationError=chrome.runtime.lastError;
+        if(activationError){sendResponse({success:false,error:`FLOW_TAB_ACTIVATE_FAILED: ${activationError.message||activationError}`});return;}
+        (async()=>{
+          const [injected]=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:attachFlowFileInPage,args:[payload.file,uploadId]});
+          let status=injected?.result ?? undefined;
+          // Flow only creates its hidden file input after a trusted click on
+          // the visible upload control. Reuse an existing input first; if the
+          // page-world synthetic click left us waiting, make one guarded CDP
+          // click on that exact control and project.
+          if(status?.state==='waiting_input'){
+            await new Promise(resolve=>setTimeout(resolve,180));
+            const [observed]=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:readFlowFileAttachStatusInPage,args:[uploadId,false]});
+            status=observed?.result ?? status;
+            if(status?.state==='waiting_input')await activateNativeFlowUpload(tabId,sender.url!);
+          }
+          const deadline=Date.now()+7000;
+          while(!status||status.state==='waiting_input'){
+            if(Date.now()>=deadline)throw Error('FLOW_FILE_INPUT_NOT_CREATED: timed out waiting for the Flow upload control to accept the image.');
+            const [observed]=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:readFlowFileAttachStatusInPage,args:[uploadId,false]});
+            status=observed?.result ?? undefined;
+            if(status?.state==='failed')throw Error(status.error||'FLOW_FILE_INPUT_NOT_CREATED');
+            if(status?.state!=='dispatched')await new Promise(resolve=>setTimeout(resolve,120));
+          }
+          if(status.state!=='dispatched')throw Error(status.error||'FLOW_FILE_INPUT_NOT_CREATED');
+          await chrome.scripting.executeScript({target:{tabId},world:'MAIN',func:readFlowFileAttachStatusInPage,args:[uploadId,true]}).catch(()=>{});
+          return normalizeFlowUploadResult(status,payload.file?.name);
+        })().then(result=>sendResponse({success:true,result})).catch(error=>sendResponse({success:false,error:error.message}));
+      });
       return true;
     }
     case 'PING':
@@ -220,54 +212,141 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return true;
 
     // --- Background QueueEngine Command Router ---
-    case 'PIPELINE_SUBMIT_PRODUCT_JOB': {
-      let allowed = sender.url?.startsWith(`chrome-extension://${chrome.runtime.id}/`) === true;
-      try {
-        const senderUrl = new URL(sender.url || '');
-        allowed ||= (senderUrl.origin === 'https://ai-workflow-studio-canvas.ngocjbaor-1619.chatgpt.site'
-          && ['/canvas', '/canvas.html'].includes(senderUrl.pathname))
-          || (senderUrl.origin === 'http://127.0.0.1:5174' && senderUrl.pathname === '/canvas.html');
-      } catch { /* Invalid URLs are rejected below. */ }
-      if (!allowed) {
-        sendResponse({ success: false, errorCode: 'PIPELINE_SENDER_REJECTED' });
-        return false;
-      }
-      if (typeof payload?.source !== 'string' || typeof payload?.sku !== 'string'
-        || typeof payload?.batchId !== 'string' || typeof payload?.prompt !== 'string'
-        || typeof payload?.provider !== 'string') {
-        sendResponse({ success: false, errorCode: 'PIPELINE_INPUT_INVALID' });
-        return false;
-      }
-      submitProductJob(payload)
-        .then(result => sendResponse({ success: true, ...result }))
-        .catch((err: any) => sendResponse({ success: false, errorCode: err.code || 'PIPELINE_SUBMIT_FAILED', error: err.message }));
-      return true;
-    }
-
-    case 'PIPELINE_GET_RUN': {
-      let allowed = sender.url?.startsWith(`chrome-extension://${chrome.runtime.id}/`) === true;
-      try {
-        const senderUrl = new URL(sender.url || '');
-        allowed ||= (senderUrl.origin === 'https://ai-workflow-studio-canvas.ngocjbaor-1619.chatgpt.site'
-          && ['/canvas', '/canvas.html'].includes(senderUrl.pathname))
-          || (senderUrl.origin === 'http://127.0.0.1:5174' && senderUrl.pathname === '/canvas.html');
-      } catch { /* Invalid URLs are rejected below. */ }
-      if (!allowed) {
-        sendResponse({ success: false, errorCode: 'PIPELINE_SENDER_REJECTED' });
-        return false;
-      }
-      pipelineRunStore.getById(String(payload?.runId || ''))
-        .then(run => sendResponse({ success: true, run }))
-        .catch((err: any) => sendResponse({ success: false, errorCode: 'PIPELINE_LOOKUP_FAILED', error: err.message }));
-      return true;
-    }
-
     case 'QUEUE_SUBMIT_JOB':
       queueEngine
         .submitJob(payload)
         .then((job) => sendResponse({ success: true, job }))
         .catch((err) => sendResponse({ success: false, error: err.message }));
       return true;
+
+    // A1-04: durable, idempotent handoff from a selected Sheet row to one video job.
+    case 'PIPELINE_SUBMIT_PRODUCT_JOB': {
+      void (async () => {
+        const item = payload || {};
+        const required = ['source', 'sku', 'batchId', 'jobId', 'idempotencyKey', 'prompt', 'imageUrl', 'imageHash'];
+        if (required.some(key => typeof item[key] !== 'string' || !item[key].trim())) {
+          throw new Error('PIPELINE_PRODUCT_JOB_INVALID');
+        }
+        if (!['flow', 'muse'].includes(item.provider)) throw new Error('PIPELINE_PROVIDER_INVALID');
+        if (!Array.isArray(item.refMediaIds) || item.refMediaIds.length !== 1 || typeof item.refMediaIds[0] !== 'string') {
+          throw new Error('PIPELINE_REFERENCE_IMAGE_REQUIRED');
+        }
+        if (!/^pjob_[A-Za-z0-9_-]{8,100}$/.test(item.jobId)) throw new Error('PIPELINE_JOB_ID_INVALID');
+
+        const { run } = await pipelineRunStore.createOrGet({
+          source: item.source,
+          sku: item.sku,
+          batchId: item.batchId,
+          catalogItemId: item.catalogItemId,
+          provider: item.provider,
+          jobId: item.jobId,
+          idempotencyKey: item.idempotencyKey,
+          state: 'SELECTED',
+          productUrl: item.productUrl,
+          imageUrl: item.imageUrl,
+          imageHash: item.imageHash,
+          promptVersion: item.promptVersion,
+        });
+
+        const job = await queueEngine.submitJob({
+          owner: 'catalog',
+          label: `A1 · ${item.sku} · ${item.provider}`,
+          prompts: [item.prompt],
+          provider: item.provider,
+          mediaType: 'Video',
+          model: item.model,
+          ratio: item.ratio || '9:16',
+          duration: item.duration || 'default',
+          quantity: 1,
+          refMode: 'all',
+          refMediaIds: item.refMediaIds,
+          autoDownload: item.autoDownload === true,
+          id: item.jobId,
+          settings: {
+            pipelineRunId: run.id,
+            source: item.source,
+            sku: item.sku,
+            batchId: item.batchId,
+            idempotencyKey: item.idempotencyKey,
+            productUrl: item.productUrl,
+            imageUrl: item.imageUrl,
+            imageHash: item.imageHash,
+            promptVersion: item.promptVersion,
+          },
+        });
+
+        const queuedRun = run.state === 'SELECTED'
+          ? await pipelineRunStore.transition(run.id, 'QUEUED', {
+            imageHash: item.imageHash,
+            promptVersion: item.promptVersion,
+          })
+          : run;
+        return { success: true, run: queuedRun, job };
+      })()
+        .then(sendResponse)
+        .catch((err: any) => sendResponse({ success: false, error: err?.message || 'PIPELINE_PRODUCT_JOB_FAILED' }));
+      return true;
+    }
+
+    // A2-02: only an explicitly approved Flow draft may enter the 1080p export path.
+    case 'PIPELINE_EXPORT_APPROVED_1080': {
+      void (async () => {
+        const runId = String(payload?.runId || '');
+        let run = await pipelineRunStore.getById(runId);
+        if (!run) throw new Error('PIPELINE_RUN_NOT_FOUND');
+        if (run.approvalState !== 'approved' || !['APPROVED', 'WAITING_1080', 'RETRYABLE_ERROR'].includes(run.state)) {
+          throw new Error('A2_APPROVAL_REQUIRED');
+        }
+        if (run.provider !== 'flow') throw new Error('A2_FLOW_PROVIDER_REQUIRED');
+        if (run.state === 'RETRYABLE_ERROR' && run.resumeState === 'WAITING_1080') run = await pipelineRunStore.retry(run.id);
+        if (run.state === 'APPROVED') run = await pipelineRunStore.transition(run.id, 'WAITING_1080');
+        const handle = run.executionHandle;
+        if (!handle || !Number.isInteger(handle.tabId) || !/^snap_[\w-]+$/.test(handle.resultIdentifier || '') || !handle.projectId) {
+          await pipelineRunStore.markReconciliationRequired(run.id, {
+            code: 'FLOW_JOB_NOT_FOUND', stage: 'WAITING_1080', retryable: false,
+            message: 'Approved Flow draft is missing its durable export handle; inspect the matching Canvas branch before retrying.',
+          });
+          throw new Error('A2_FLOW_EXPORT_HANDLE_MISSING');
+        }
+        const tab = await chrome.tabs.get(handle.tabId);
+        const tabUrl = String(tab.url || '');
+        const projectMatch = tabUrl.match(/https:\/\/flow\.google\.com\/project\/([\w-]+)/);
+        if (!projectMatch || projectMatch[1] !== handle.projectId) {
+          await pipelineRunStore.markReconciliationRequired(run.id, {
+            code: 'FLOW_JOB_NOT_FOUND', stage: 'WAITING_1080', retryable: false,
+            message: 'The original Flow project tab is no longer on the same project; open it and reconcile before exporting.',
+          });
+          throw new Error('A2_FLOW_PROJECT_TAB_MISMATCH');
+        }
+        let response: any;
+        try {
+          response = await chrome.tabs.sendMessage(handle.tabId, {
+            action: 'EXPORT_FLOW_PRODUCT_1080', payload: { executionHandle: handle, sku: run.sku },
+          });
+        } catch (error: any) {
+          throw new Error(`A2_FLOW_EXPORT_MESSAGE_FAILED: ${String(error?.message || error).slice(0, 240)}`);
+        }
+        const receipt = response?.receipt;
+        if (!response?.success || !receipt || receipt.resolution !== '1080p' || !(Number(receipt.bytes) > 0) || typeof receipt.filename !== 'string') {
+          throw new Error(String(response?.errorCode || 'A2_FLOW_EXPORT_RECEIPT_INVALID'));
+        }
+        run = await pipelineRunStore.transition(run.id, 'DOWNLOADED_1080', { video1080Path: receipt.filename });
+        return { success: true, run, receipt };
+      })()
+        .then(sendResponse)
+        .catch(async (error: any) => {
+          const runId = String(payload?.runId || '');
+          const run = await pipelineRunStore.getById(runId).catch(() => undefined);
+          if (run && run.state === 'WAITING_1080') {
+            await pipelineRunStore.markReconciliationRequired(run.id, {
+              code: 'FLOW_EXPORT_NOT_READY', stage: 'WAITING_1080', retryable: false,
+              message: String(error?.message || 'Flow export did not return a verifiable download receipt. Inspect Downloads and the Flow tile before retrying.'),
+            }).catch(() => {});
+          }
+          sendResponse({ success: false, error: String(error?.message || 'A2_FLOW_EXPORT_FAILED') });
+        });
+      return true;
+    }
 
     case 'QUEUE_GET_SNAPSHOT':
       queueEngine
@@ -334,6 +413,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return false;
       }
       const bridgeAction = payload?.bridgeAction;
+      if (/^(A1|A2)_AGENT_/.test(bridgeAction || '')) {
+        if(bridgeAction==='A2_AGENT_EXPORT') return handleRuntimeMessage({action:'PIPELINE_EXPORT_APPROVED_1080',payload:payload.payload},sender,sendResponse);
+        agentAction(bridgeAction,payload.payload,sender.tab?.id).then(result=>sendResponse({success:true,...result})).catch(error=>sendResponse({success:false,error:error.message}));return true;
+      }
       console.info('[Background CanvasBridge]', JSON.stringify({ origin: parsed.origin, bridgeAction, jobId: payload?.payload?.jobId, itemId: payload?.payload?.itemId }));
       if (bridgeAction === 'FLOW_BRIDGE_PING') {
         sendResponse({
@@ -353,14 +436,26 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         webFlowAdapter.submit(payload.payload).then(sendResponse).catch((err: any) => sendResponse({ success: false, state: 'needs_user_action', errorCode: 'FLOW_BRIDGE_SUBMIT_FAILED', stage: 'bridge', error: err.message }));
         return true;
       }
-      if (bridgeAction === 'FLOW_WEB_POLL') {
-        webFlowAdapter.getJobStatus(payload.payload).then(sendResponse).catch((err: any) => sendResponse({ success: false, state: 'needs_reconciliation', errorCode: 'FLOW_BRIDGE_POLL_FAILED', stage: 'bridge', error: err.message }));
+      if (bridgeAction === 'FLOW_WEB_MEDIA') {
+        const request=payload.payload;
+        void (async()=>{
+          const tab=await chrome.tabs.get(request.tabId);
+          if(!tab.url?.startsWith('https://flow.google.com/project/')||new URL(tab.url).pathname!=='/project/'+request.projectId)throw Error('FLOW_MEDIA_PROJECT_MISMATCH');
+          const [result]=await chrome.scripting.executeScript({target:{tabId:request.tabId},world:'MAIN',args:[request.url],func:async(url:string)=>{
+            const target=new URL(url);
+            if(target.origin!=='https://flow.google.com'||!target.pathname.startsWith('/asb/'))throw Error('FLOW_MEDIA_URL_REJECTED');
+            const response=await fetch(target.href,{credentials:'include'});
+            if(!response.ok)throw Error('FLOW_MEDIA_UNAVAILABLE');
+            const blob=await response.blob();
+            if(!/^(image|video)\//.test(blob.type)||!blob.size||blob.size>64*1024*1024)throw Error('FLOW_MEDIA_INVALID');
+            return await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(Error('FLOW_MEDIA_READ_FAILED'));reader.readAsDataURL(blob);});
+          }});
+          sendResponse({success:true,dataUrl:result?.result});
+        })().catch(error=>sendResponse({success:false,error:error.message}));
         return true;
       }
-      if (bridgeAction === 'FLOW_WEB_READ_IMAGE') {
-        webFlowAdapter.getImageDataUrl(payload.payload?.url, payload.payload?.tabId)
-          .then(dataUrl => sendResponse({ success: true, dataUrl }))
-          .catch((err: any) => sendResponse({ success: false, errorCode: 'FLOW_OUTPUT_READ_FAILED', error: err.message }));
+      if (bridgeAction === 'FLOW_WEB_POLL') {
+        webFlowAdapter.getJobStatus(payload.payload).then(sendResponse).catch((err: any) => sendResponse({ success: false, state: 'needs_reconciliation', errorCode: 'FLOW_BRIDGE_POLL_FAILED', stage: 'bridge', error: err.message }));
         return true;
       }
       if (bridgeAction === 'MUSE_WEB_STATUS') {
@@ -385,3 +480,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   return true;
 });
+
+chrome.alarms.onAlarm.addListener(alarm=>{if(alarm.name==='FILE_AGENT_WATCH')void tickFileAgent();});
+chrome.downloads.onChanged.addListener(delta=>{if(delta.state?.current==='complete')void tickFileAgent();});
+void restoreFileAgentWatch();

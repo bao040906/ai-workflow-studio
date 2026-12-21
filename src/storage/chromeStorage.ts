@@ -18,6 +18,12 @@ export interface ExtensionSettings {
   telegramChatId?: string;
   /** Local MCP bridge key only; Shopify credentials stay in the server-side .env. */
   aninailBridge?: { token: string };
+  agent1?: {
+    provider: 'flow' | 'muse';
+    ratio: string;
+    promptVersion: string;
+    promptTemplate: string;
+  };
   apiKeys: {
     openai?: string;
     gemini?: string;
@@ -42,6 +48,12 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   autoDownload: false,
   downloadPattern: '{workflow}_{node}_{index}_{date}',
   apiKeys: {},
+  agent1: {
+    provider: 'flow',
+    ratio: '9:16',
+    promptVersion: 'a1-product-video-v1',
+    promptTemplate: 'Create a premium vertical product video for SKU {{sku}} — {{product_name}}.\nUse the uploaded product image as the exact design reference. Preserve the nail design, colors, materials, number of nails and all visible details. Show a clean, elegant macro beauty presentation with gentle camera motion, realistic lighting and a refined neutral background. Do not add text, logos, extra products or designs that are absent from the reference.',
+  },
   mcpPort: 8765,
   mcpEnabled: true,
 };

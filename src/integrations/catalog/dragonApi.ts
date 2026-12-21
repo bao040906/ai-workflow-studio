@@ -1,6 +1,7 @@
 import { db } from '../../storage/db';
 import { normalizeSourceKey } from '../../pipeline/schema';
 import type { NormalizedCatalogProduct } from '../../pipeline/catalogSchema';
+import { catalogProductKey } from './productIdentity';
 
 const BRIDGE_URL = 'http://127.0.0.1:8765';
 const SOURCE_KEY = normalizeSourceKey('dragonnail.com');
@@ -31,7 +32,7 @@ async function bridgeRequest(path: string, token: string, timeoutMs: number): Pr
 }
 
 export async function testDragonCatalogConnection(token: string): Promise<{
-  sourceName: string; productReadable: boolean; productsOnPage: number; variantsOnPage: number; endpointHost: string;
+  sourceName: string; productReadable: boolean; storeDomain?: string; productsOnPage?: number; variantsOnPage?: number; endpointHost: string;
 }> {
   return bridgeRequest('/dragon/test', token, 60_000);
 }
@@ -111,13 +112,15 @@ async function streamDragon(token: string, onBatch: (rows: NormalizedCatalogProd
 }
 
 export async function syncDragonCatalog(token: string, onProgress?: (count: number) => void): Promise<{
-  sourceName: string; fetched: number; eligible: number; missingSku: number; duplicateSku: number; latestSyncedAt: number;
+  sourceName: string; fetched: number; products: number; eligible: number; missingSku: number; duplicateSku: number; latestSyncedAt: number;
 }> {
   type State = { count: number; firstId: string; duplicate: boolean; eligibleCount: number };
   const skuStates = new Map<string, State>();
   const seenIds = new Set<string>();
+  const productKeys = new Set<string>();
   const summary = await streamDragon(token, async rows => {
     if (!rows.length || rows.some(row => !row?.id || row.sourceKey !== SOURCE_KEY)) throw new Error('DRAGON_BRIDGE_RESPONSE_INVALID');
+    rows.forEach(row => productKeys.add(catalogProductKey(row)));
     await db.transaction('rw', db.catalog_products, async () => {
       const existing = await db.catalog_products.bulkGet(rows.map(row => row.id));
       const pendingById = new Map(rows.map(row => [row.id, row]));
@@ -164,5 +167,5 @@ export async function syncDragonCatalog(token: string, onProgress?: (count: numb
   }
   let missingSku = 0;
   await db.catalog_products.where('sourceKey').equals(SOURCE_KEY).and(row => row.inLatestSync).each(row => { if (!row.skuNormalized) missingSku += 1; });
-  return { sourceName: summary.sourceName, fetched: summary.fetched, eligible, missingSku, duplicateSku, latestSyncedAt: summary.latestSyncedAt };
+  return { sourceName: summary.sourceName, fetched: summary.fetched, products: productKeys.size, eligible, missingSku, duplicateSku, latestSyncedAt: summary.latestSyncedAt };
 }

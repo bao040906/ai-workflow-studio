@@ -38,18 +38,24 @@ export class PipelineRunStore {
     const batchId = input.batchId.normalize('NFKC').trim();
     if (!batchId) throw new Error('PIPELINE_BATCH_ID_REQUIRED');
     const idempotencyKey = makeIdempotencyKey(sourceKey, sku, batchId);
+    if (input.idempotencyKey && input.idempotencyKey !== idempotencyKey) throw new Error('PIPELINE_IDEMPOTENCY_KEY_MISMATCH');
+    if (input.jobId && !/^pjob_[A-Za-z0-9_-]{8,100}$/.test(input.jobId)) throw new Error('PIPELINE_JOB_ID_INVALID');
     const now = Date.now();
 
     try {
       return await this.database.transaction('rw', this.database.pipeline_runs, async () => {
         const sameDelivery = await this.database.pipeline_runs.where('idempotencyKey').equals(idempotencyKey).first();
-        if (sameDelivery) return { run: sameDelivery, created: false };
+        if (sameDelivery) {
+          if (input.jobId && sameDelivery.jobId !== input.jobId) throw new Error('PIPELINE_JOB_ID_CONFLICT');
+          return { run: sameDelivery, created: false };
+        }
         const activeRun = await this.database.pipeline_runs.where('activeProductKey').equals(productKey).first();
         if (activeRun) throw new DuplicateActiveProductRunError(activeRun);
 
         const run: PipelineRun = {
           id: makeId('prun'), sourceKey, sku, productKey, activeProductKey: productKey,
-          batchId, jobId: makeId('pjob'), idempotencyKey,
+          batchId, jobId: input.jobId || makeId('pjob'), idempotencyKey,
+          provider: input.provider, catalogItemId: input.catalogItemId,
           state: input.state || 'SELECTED', approvalState: 'pending',
           productUrl: input.productUrl, imageUrl: input.imageUrl, imageHash: input.imageHash,
           promptVersion: input.promptVersion, createdAt: now, updatedAt: now,
@@ -61,7 +67,10 @@ export class PipelineRunStore {
       if (error instanceof DuplicateActiveProductRunError) throw error;
       // Another context may have committed first; recover the winning record.
       const sameDelivery = await this.database.pipeline_runs.where('idempotencyKey').equals(idempotencyKey).first();
-      if (sameDelivery) return { run: sameDelivery, created: false };
+      if (sameDelivery) {
+        if (input.jobId && sameDelivery.jobId !== input.jobId) throw new Error('PIPELINE_JOB_ID_CONFLICT');
+        return { run: sameDelivery, created: false };
+      }
       const activeRun = await this.database.pipeline_runs.where('activeProductKey').equals(productKey).first();
       if (activeRun) throw new DuplicateActiveProductRunError(activeRun);
       throw error;
@@ -76,6 +85,16 @@ export class PipelineRunStore {
     return this.database.pipeline_runs.where('idempotencyKey').equals(key).first();
   }
 
+  getByJobId(jobId: string): Promise<PipelineRun | undefined> {
+    return this.database.pipeline_runs.where('jobId').equals(jobId).first();
+  }
+
+  async list(options: { states?: readonly PipelineState[]; limit?: number } = {}): Promise<PipelineRun[]> {
+    const limit = Math.max(1, Math.min(500, Math.trunc(options.limit || 100)));
+    const rows = await this.database.pipeline_runs.orderBy('updatedAt').reverse().toArray();
+    return rows.filter(run => !options.states?.length || options.states.includes(run.state)).slice(0, limit);
+  }
+
   async transition(runId: string, nextState: PipelineState, patch: PipelineRunPatch = {}): Promise<PipelineRun> {
     return this.database.transaction('rw', this.database.pipeline_runs, async () => {
       const run = await this.database.pipeline_runs.get(runId);
@@ -86,13 +105,14 @@ export class PipelineRunStore {
         ...run, ...patch, state: nextState,
         approvalState: nextState === 'REVIEW' ? 'pending'
           : nextState === 'APPROVED' ? 'approved'
+          : nextState === 'REJECTED' ? 'rejected'
           : run.state === 'REVIEW' && nextState === 'QUEUED' ? 'redo'
           : patch.approvalState ?? run.approvalState,
         resumeState: nextState === 'FINAL' || (run.state === 'RETRYABLE_ERROR' && nextState === run.resumeState)
           ? undefined : run.resumeState,
         lastError: nextState === 'RETRYABLE_ERROR' || nextState === 'RECONCILIATION_REQUIRED' ? run.lastError : undefined,
-        activeProductKey: nextState === 'FINAL' ? undefined : run.activeProductKey || run.productKey,
-        updatedAt: now, completedAt: nextState === 'FINAL' ? now : undefined,
+        activeProductKey: nextState === 'FINAL' || nextState === 'REJECTED' ? undefined : run.activeProductKey || run.productKey,
+        updatedAt: now, completedAt: nextState === 'FINAL' || nextState === 'REJECTED' ? now : undefined,
       };
       await this.database.pipeline_runs.put(updated);
       return updated;
@@ -104,7 +124,7 @@ export class PipelineRunStore {
     return this.database.transaction('rw', this.database.pipeline_runs, async () => {
       const run = await this.database.pipeline_runs.get(runId);
       if (!run) throw new Error('PIPELINE_RUN_NOT_FOUND');
-      if (run.state === 'FINAL') throw new InvalidPipelineTransitionError(run.state, 'RETRYABLE_ERROR');
+      if (run.state === 'FINAL' || run.state === 'REJECTED') throw new InvalidPipelineTransitionError(run.state, 'RETRYABLE_ERROR');
       const now = Date.now();
       const updated: PipelineRun = {
         ...run, resumeState: run.state, state: 'RETRYABLE_ERROR',
@@ -126,7 +146,7 @@ export class PipelineRunStore {
     return this.database.transaction('rw', this.database.pipeline_runs, async () => {
       const run = await this.database.pipeline_runs.get(runId);
       if (!run) throw new Error('PIPELINE_RUN_NOT_FOUND');
-      if (run.state === 'FINAL') throw new InvalidPipelineTransitionError(run.state, 'RECONCILIATION_REQUIRED');
+      if (run.state === 'FINAL' || run.state === 'REJECTED') throw new InvalidPipelineTransitionError(run.state, 'RECONCILIATION_REQUIRED');
       const now = Date.now();
       const updated: PipelineRun = {
         ...run,

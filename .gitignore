@@ -15,3 +15,13 @@ mcp-server/.env
 *.log
 .DS_Store
 Thumbs.db
+
+# Local updater/runtime state (never publish)
+.aiws-updater/
+.aiws-bootstrap/
+updater-config.json
+local-config.json
+KHOA-BRIDGE.txt
+THU-MUC-VIDEO.txt
+bridge-process.json
+runtime/

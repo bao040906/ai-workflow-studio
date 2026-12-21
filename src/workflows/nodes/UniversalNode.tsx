@@ -1,5 +1,4 @@
 import React, { memo } from 'react';
-import {VideoSaveControl} from '../VideoSaveControl';
 import { Handle, Position, NodeProps, useReactFlow } from '@xyflow/react';
 import { WorkflowNodeData, PORT_COLORS } from '../types';
 import { Play, Copy, Trash2, Power, Eye, RefreshCw } from 'lucide-react';
@@ -156,7 +155,7 @@ export const UniversalNode = memo(({ id, data, selected }: any) => {
           <label>Ratio<select value={nodeData.config.ratio||'9:16'} onChange={e=>configure({ratio:e.target.value})}>{['9:16','16:9','1:1','4:3','3:4'].map(v=><option key={v}>{v}</option>)}</select></label>
           <label>Duration<input value={nodeData.config.duration||'default'} onChange={e=>configure({duration:e.target.value})}/></label>
           <label>Thinking<select value={nodeData.config.thinkingLevel||'current'} onChange={e=>configure({thinkingLevel:e.target.value})}>{['current','Low','Medium','High'].map(v=><option key={v}>{v}</option>)}</select></label>
-          {(nodeData.config.mediaType==='Video'||(nodeData.type==='muse'&&!nodeData.config.mediaType))&&<VideoSaveControl config={nodeData.config} update={configure}/>}
+          <label><input type="checkbox" checked={!!nodeData.config.autoDownload} onChange={e=>configure({autoDownload:e.target.checked})}/>Auto download video (when URL is accessible)</label>
           <small>Connect prompt and reference ports. Flow first/last frame ports are below references. Named model and thinking settings require verified controls.</small>
         </div>}
         {nodeData.type==='reference_media' && <div className="nodrag">

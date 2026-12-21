@@ -1,3 +1,4 @@
+import {testDragonShopifyConnection,streamDragonShopifyCatalog} from './dragon-shopify.mjs';
 const SOURCE_KEY = 'dragonnail.com';
 const CATALOG_BATCH_SIZE = 200;
 const MAX_PRODUCTS = 100_000;
@@ -226,7 +227,7 @@ function pageFingerprint(items) {
   return items.map(item => asString(item?.id || item?.sku || item?.handle || item?.slug)).slice(0, 5).join('|') + `:${items.length}`;
 }
 
-export async function testDragonCatalogConnection() {
+async function testDragonRestConnection() {
   const settings = config();
   const url = requestUrl(settings, 1);
   const payload = await fetchJson(settings, url);
@@ -236,7 +237,7 @@ export async function testDragonCatalogConnection() {
 }
 
 /** Streams a generic REST/JSON catalog; credentials stay in the local bridge environment. */
-export async function* streamDragonCatalog() {
+async function* streamDragonRestCatalog() {
   const settings = config();
   const syncedAt = Date.now();
   let url = requestUrl(settings, 1);
@@ -279,4 +280,14 @@ export async function* streamDragonCatalog() {
   if (!productCount) fail('DRAGON_API_EMPTY_CATALOG');
   if (batch.length) yield { type: 'batch', rows: batch };
   yield { type: 'done', summary: { sourceName: 'Dragon', fetched: variantCount, products: productCount, missingSku, latestSyncedAt: syncedAt } };
+}
+
+// Explicit REST mode preserves existing integrations; Shopify is the default like Ani.
+function useRest(){const mode=(process.env.DRAGON_CATALOG_MODE||'shopify').trim().toLowerCase();if(!['rest','shopify'].includes(mode))throw Error('DRAGON_CATALOG_MODE_INVALID');return mode==='rest';}
+export async function testDragonCatalogConnection(){return useRest()?testDragonRestConnection():testDragonShopifyConnection();}
+export async function* streamDragonCatalog(){
+ for await(const event of (useRest()?streamDragonRestCatalog():streamDragonShopifyCatalog())){
+  if(event.type==='done')yield {...event,summary:{...event.summary,sourceName:event.summary.sourceName||event.summary.shopName||'Dragon'}};
+  else yield event;
+ }
 }

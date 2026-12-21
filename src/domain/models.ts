@@ -77,6 +77,7 @@ export interface FlowExecutionHandle {
 }
 
 export interface ProviderJobResult {
+  downloadReceipt?: { downloadId: number; filename: string; bytes: number; url?: string; resolution?: string };
   success: boolean;
   state: QueueState;
   outputs?: Array<{
