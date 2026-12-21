@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "app": "ai-workflow-studio",
-  "version": "1.6.150",
-  "notes": "Recover missing Flow frames before submission; preserve verified images and reuse uploads",
+  "version": "1.6.151",
+  "notes": "Slow-PC Flow picker: serialize slots, debounce exact search, verify rerendered thumbnails and repair wrong end frame",
   "files": [
     {
       "path": "bridge/aninail-shopify.mjs",
@@ -37,7 +37,7 @@
     {
       "path": "bridge/release-info.json",
       "bytes": 54,
-      "sha256": "6c26e65a0f4c21cafbd001ee52ee07bb0e5903a773f9e98003cd31006633c834"
+      "sha256": "0e7b9bfe9f9746b49045b0c40bca5b9237c4be533acdd71dfe3c602ac23a9baa"
     },
     {
       "path": "bridge/shopify-catalog.mjs",
@@ -47,7 +47,7 @@
     {
       "path": "bridge/updater.mjs",
       "bytes": 11699,
-      "sha256": "2c268914e0ad36ae8eacb3394f6604dda225915c5ce11386b023804d7787fee9"
+      "sha256": "752d1314df3d0beed69a6cb1bf5ddba1856037d9da43d86f7438c95782bc0fa4"
     },
     {
       "path": "bridge/video-editor.mjs",
@@ -171,8 +171,8 @@
     },
     {
       "path": "extension/content.js",
-      "bytes": 108183,
-      "sha256": "0345612e1c481e3eb15386e7cbb1680bd21100371b81d0f4864dfe5b5d9a30c6"
+      "bytes": 108950,
+      "sha256": "16135408588d3786676ea3b1ddf0babdf6f3e5f82d90cb03c3095b95991f1ccc"
     },
     {
       "path": "extension/icons/icon-128.png",
@@ -197,7 +197,7 @@
     {
       "path": "extension/manifest.json",
       "bytes": 2476,
-      "sha256": "4afc7d9ab80427c57b8ebf5d039af894b07491056ccb54c3a8adf3d5a6710a2f"
+      "sha256": "efeae9e95fc7b205dcbd057e44849c4ce223bf1388e7ee0f829bf467dfd3f314"
     },
     {
       "path": "extension/settings.html",
@@ -220,5 +220,5 @@
       "sha256": "34f1d1821f9562c05bd77a82bf737620d2950a37d17c3626aedddeb977198402"
     }
   ],
-  "commit": "19d88bab7a3dfdc3944a878f1f9d07fcf918b105"
+  "commit": "e4fbbd249a1cd1ea0a83f7d1d37ae834e3b1ed73"
 }
