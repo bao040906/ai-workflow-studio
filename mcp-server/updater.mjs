@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {createHash,randomUUID} from 'node:crypto';
 
 export const REPOSITORY='bao040906/ai-workflow-studio';
-export const RUNNING_VERSION='1.6.145';
+export const RUNNING_VERSION='1.6.146';
 const home=path.dirname(fileURLToPath(import.meta.url));
 let locked=false;
 const bridgeFiles=new Set(['bridge.mjs','file-agent.mjs','video-editor.mjs','updater.mjs','release-info.json','package.json','aninail-shopify.mjs','dragon-catalog.mjs','dragon-shopify.mjs','shopify-catalog.mjs']);
@@ -125,3 +125,4 @@ export async function handleUpdates(req,res,pathname,{assertIdle,restart}){
   if(pathname==='/updates/install')setTimeout(restart,1000);
  }catch(e){res.writeHead(400,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify({success:false,errorCode:String(e.message).slice(0,200)}));}});
 }
+

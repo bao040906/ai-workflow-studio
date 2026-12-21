@@ -5,12 +5,50 @@ import {getSettings,saveSettings,type ExtensionSettings,DEFAULT_SETTINGS} from '
 import {setLanguage} from '../../shared/i18n';
 import {db} from '../../storage/db';
 import {Save,Download,Upload} from 'lucide-react';
+type BridgeCheck={kind:'loading'|'checking'|'connected'|'missing'|'offline'|'invalid'|'old'|'notConfigured'|'unsaved';message:string};
+
+async function checkBridge(token:string):Promise<string>{
+  if(!token.trim())throw Error('BRIDGE_KEY_EMPTY');
+  let response:Response;
+  try{
+    response=await fetch('http://127.0.0.1:8765/updates/status',{method:'POST',credentials:'omit',headers:{Authorization:'Bearer '+token.trim(),'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(10000),targetAddressSpace:'loopback'} as RequestInit);
+  }catch{throw Error('BRIDGE_OFFLINE');}
+  const body=await response.json().catch(()=>({}));
+  if(response.status===401||/TOKEN_INVALID/.test(String(body.errorCode||'')))throw Error('BRIDGE_KEY_INVALID');
+  if(/TOKEN_REQUIRED|NOT_CONFIGURED/.test(String(body.errorCode||'')))throw Error('BRIDGE_NOT_CONFIGURED');
+  if(response.status===404||/ROUTE_NOT_FOUND/.test(String(body.errorCode||'')))throw Error('BRIDGE_OLD');
+  if(!response.ok||!body.success)throw Error(String(body.errorCode||'BRIDGE_CHECK_FAILED'));
+  return String(body.result?.runningBridgeVersion||'');
+}
+
 export function SettingsTab(){
   const [settings,setSettingsState]=useState<ExtensionSettings>(DEFAULT_SETTINGS);
   const [isSaved,setIsSaved]=useState(false);
-  const loadSettings=async()=>setSettingsState(await getSettings());
+  const [savedBridgeToken,setSavedBridgeToken]=useState('');
+  const [bridgeCheck,setBridgeCheck]=useState<BridgeCheck>({kind:'loading',message:'Đang đọc cấu hình bridge…'});
+  const [bridgeBusy,setBridgeBusy]=useState(false);
+  const verifyBridge=async(token:string)=>{
+    if(!token.trim()){setBridgeCheck({kind:'missing',message:'Chưa lưu khóa kết nối trên extension.'});return;}
+    setBridgeCheck({kind:'checking',message:'Đang xác thực khóa với bridge…'});
+    try{const version=await checkBridge(token);setBridgeCheck({kind:'connected',message:`Đã kết nối${version?` · bridge ${version}`:''}.`});}
+    catch(error:any){
+      const kind=error?.message==='BRIDGE_KEY_INVALID'?'invalid':error?.message==='BRIDGE_OLD'?'old':error?.message==='BRIDGE_NOT_CONFIGURED'?'notConfigured':'offline';
+      const message=error?.message==='BRIDGE_NOT_CONFIGURED'?'Bridge chưa được cấu hình khóa trong bridge\\.env. Chạy 01_CAU_HINH.cmd trên máy này.':kind==='offline'?'Không kết nối được bridge tại 127.0.0.1:8765. Hãy chạy 02_BAT_DAU.cmd.':kind==='invalid'?'Bridge đang chạy nhưng khóa không khớp với khóa trong bridge\\.env.':'Bridge đang chạy phiên bản cũ hoặc chưa hỗ trợ kiểm tra cấu hình. Hãy khởi động lại bridge.';
+      setBridgeCheck({kind,message});
+    }
+  };
+  const loadSettings=async()=>{
+    const next=await getSettings();setSettingsState(next);
+    const token=next.aninailBridge?.token?.trim()||'';setSavedBridgeToken(token);await verifyBridge(token);
+  };
   useEffect(()=>{void loadSettings();},[]);
-  const handleSave=async()=>{await saveSettings(settings);setLanguage(settings.language);setIsSaved(true);setTimeout(()=>setIsSaved(false),2000);};
+  const handleSave=async()=>{await saveSettings(settings);setLanguage(settings.language);const token=settings.aninailBridge?.token?.trim()||'';setSavedBridgeToken(token);await verifyBridge(token);setIsSaved(true);setTimeout(()=>setIsSaved(false),2000);};
+  const handleSaveBridge=async()=>{
+    setBridgeBusy(true);
+    try{const token=settings.aninailBridge?.token?.trim()||'';const next=await saveSettings({aninailBridge:{token}});setSettingsState(next);setSavedBridgeToken(token);await verifyBridge(token);}
+    finally{setBridgeBusy(false);}
+  };
+  const handleCheckBridge=async()=>{setBridgeBusy(true);try{await verifyBridge(settings.aninailBridge?.token||'');}finally{setBridgeBusy(false);}};
   const handleExportBackup = async () => {
     const backupSettings = { ...settings };
     delete backupSettings.aninailBridge;
@@ -156,9 +194,16 @@ export function SettingsTab(){
 
       <section style={{background:'#17251e',padding:14,borderRadius:12,border:'1px solid #28543a',display:'grid',gap:10}} aria-label="Kết nối Agent">
         <h3 style={{margin:0,fontSize:16}}>Kết nối Agent 1 và Agent 2</h3>
-        <p style={{margin:0,fontSize:13,lineHeight:1.6}}>Dùng khóa bridge trên máy này để lưu video và chèn ảnh. Nhập khóa rồi bấm Lưu cấu hình.</p>
-        <label>Khóa kết nối local MCP bridge<input type="password" autoComplete="new-password" spellCheck={false} placeholder="Khóa trong KHOA-BRIDGE.txt hoặc ANINAIL_BRIDGE_TOKEN" value={settings.aninailBridge?.token||''} onChange={e=>setSettingsState({...settings,aninailBridge:{token:e.target.value}})}/></label>
-        <button className="btn btn-primary" onClick={()=>void handleSave()}>Lưu cấu hình bridge</button>
+        <p style={{margin:0,fontSize:13,lineHeight:1.6}}>Khóa được lưu cục bộ trong extension. Nút kiểm tra xác thực khóa với bridge đang chạy trên máy này.</p>
+        <label>Khóa kết nối local MCP bridge<input type="password" autoComplete="new-password" spellCheck={false} placeholder="Khóa trong KHOA-BRIDGE.txt hoặc ANINAIL_BRIDGE_TOKEN" value={settings.aninailBridge?.token||''} onChange={e=>{const token=e.target.value;setSettingsState({...settings,aninailBridge:{token}});setBridgeCheck({kind:token.trim()?'unsaved':'missing',message:token.trim()?'Khóa vừa nhập chưa được kiểm tra.':'Chưa nhập khóa kết nối.'});}}/></label>
+        <div role="status" aria-live="polite" style={{borderRadius:8,padding:'9px 11px',background:bridgeCheck.kind==='connected'?'#123a2b':bridgeCheck.kind==='invalid'||bridgeCheck.kind==='offline'||bridgeCheck.kind==='old'||bridgeCheck.kind==='notConfigured'?'#3a251d':'#1e293b',border:`1px solid ${bridgeCheck.kind==='connected'?'#2d8a62':bridgeCheck.kind==='invalid'||bridgeCheck.kind==='offline'||bridgeCheck.kind==='old'||bridgeCheck.kind==='notConfigured'?'#9a6032':'#334155'}`,fontSize:13,lineHeight:1.5}}>
+          <div><strong>Khóa trong extension:</strong> {savedBridgeToken&&settings.aninailBridge?.token?.trim()===savedBridgeToken?'Đã lưu':settings.aninailBridge?.token?.trim()?'Có thay đổi chưa lưu':'Chưa lưu'}</div>
+          <div><strong>Bridge:</strong> {bridgeCheck.message}</div>
+        </div>
+        <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+          <button className="btn btn-primary" disabled={bridgeBusy} onClick={()=>void handleSaveBridge()}>{bridgeBusy?'Đang lưu / kiểm tra…':'Lưu khóa & kiểm tra kết nối'}</button>
+          <button className="btn btn-secondary" disabled={bridgeBusy||!settings.aninailBridge?.token?.trim()} onClick={()=>void handleCheckBridge()}>Kiểm tra lại</button>
+        </div>
       </section>
       <VersionSettings token={settings.aninailBridge?.token||''}/>
 
