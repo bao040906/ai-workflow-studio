@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "app": "ai-workflow-studio",
-  "version": "1.6.145",
-  "notes": "Bỏ mục catalog cũ; thêm kiểm tra và cài cập nhật từ GitHub, giữ dữ liệu và batch; cải thiện khởi động lại bridge.",
+  "version": "1.6.146",
+  "notes": "Hiển thị rõ trạng thái khóa bridge đã lưu và kết nối; kiểm tra cấu hình ngay khi lưu.",
   "files": [
     {
       "path": "bridge/aninail-shopify.mjs",
@@ -37,7 +37,7 @@
     {
       "path": "bridge/release-info.json",
       "bytes": 54,
-      "sha256": "f37cb49187825632401ca839c1e179ca3f9da0d6181e4c1f6ee58a350b0198ec"
+      "sha256": "ab3c509f7456f64daf619bf5c24da185ba543af58d9bec1788422da947570e47"
     },
     {
       "path": "bridge/shopify-catalog.mjs",
@@ -46,8 +46,8 @@
     },
     {
       "path": "bridge/updater.mjs",
-      "bytes": 11697,
-      "sha256": "1740d6802622b69d3630917b94422126e804187785653907d5c37080f2c48f3f"
+      "bytes": 11699,
+      "sha256": "675b6758f9f69c3aeb4d1cac0a4232df83dfcb223c6e931da773825cbf441e33"
     },
     {
       "path": "bridge/video-editor.mjs",
@@ -75,24 +75,9 @@
       "sha256": "8d73c4f7466138c7d476132a704d3e63dd86ef45432410af495d0eb4bc56d66b"
     },
     {
-      "path": "extension/assets/client-BnZD40pG.js",
-      "bytes": 143661,
-      "sha256": "a22d103c1efe7cfbb0f63933b741dd5ce2cf03105cc047ac1a9fd5e623d55c19"
-    },
-    {
       "path": "extension/assets/client-DffNR-MR.css",
       "bytes": 19646,
       "sha256": "f3c4813564b6b80d29178a6991e8fad86c81f2a7c3a8a20d851933a176772c60"
-    },
-    {
-      "path": "extension/assets/db-BHu1LNj-.js",
-      "bytes": 103319,
-      "sha256": "bff5015f6c2041dd825e4cb44adcedce30d8b0fb00b94b9a5650f6758c2825cc"
-    },
-    {
-      "path": "extension/assets/engine-Bgu2gbJ6.js",
-      "bytes": 22753,
-      "sha256": "e79edea41bbf45d9a487865501dbe10ddc52c9fc2e334d85762943e7fccfc85c"
     },
     {
       "path": "extension/assets/engine-DgGTbyx3.js",
@@ -110,24 +95,9 @@
       "sha256": "1278d5097c7dba421256ef117dcbea852b1751b0af5d1ae363536c28af982724"
     },
     {
-      "path": "extension/assets/mediaTransport-CNQohsWM.js",
-      "bytes": 8104,
-      "sha256": "193e8f7b519d27379b16005f63a02ec3fb5c276aefdd86465b3a21e1fe80c910"
-    },
-    {
       "path": "extension/assets/play-B8Za4WKH.js",
       "bytes": 1220,
       "sha256": "b805db83186deeabb11089cdd189791426dd1475ce8440b8dfc9695f5a746da5"
-    },
-    {
-      "path": "extension/assets/play-DGEkgvtj.js",
-      "bytes": 1236,
-      "sha256": "bba1cb66090ba52e030fd94f82366e9e2a6556e79a91ae1ce6458149d98276ca"
-    },
-    {
-      "path": "extension/assets/queueEngine-B4rwu-h7.js",
-      "bytes": 12380,
-      "sha256": "1d733128c7ba025f9bd529288486a22d315ffb48d64b0eea6f921d9a4a98cc37"
     },
     {
       "path": "extension/assets/queueEngine-DOCZuRwp.js",
@@ -140,54 +110,24 @@
       "sha256": "b97e7314a1379dd70ae8c6d9bc5ee208a0774f8bf28d7787a9d8ef727215e08f"
     },
     {
-      "path": "extension/assets/registry-6ZSc1hWV.js",
-      "bytes": 45917,
-      "sha256": "5bd5356a91f61e087ee580fd81c423ec7f6b85b4e0042dd5c7bddd1451fbf21b"
-    },
-    {
-      "path": "extension/assets/schema-BKTAuLRo.js",
-      "bytes": 1626,
-      "sha256": "7930ae4c358f1f1fac385f5a318c8acdcb5d7d3f4b619030962ed9aaf84c7ed5"
-    },
-    {
-      "path": "extension/assets/settings-B6mWkS7I.js",
-      "bytes": 627,
-      "sha256": "405f671a44245fb024c1f818e4debff0d4298c772600fc8f444e3dcaa54d13da"
-    },
-    {
-      "path": "extension/assets/settings-D8y3c0bd.js",
+      "path": "extension/assets/settings-B2F_mJnS.js",
       "bytes": 669,
-      "sha256": "0f799c8c43ac9fe09c592338103ade828ea0bfe7da78d813894caeaa3ec60347"
+      "sha256": "9f4298395f0756b89634f83d710cd9d66f0741e136b2398133c2672fc3a1e373"
     },
     {
-      "path": "extension/assets/SettingsTab-7X6Jp0cW.js",
-      "bytes": 43422,
-      "sha256": "fa0eb336b0553e579505cce10667c8a4f8320735129bd6f1967f24d261a17869"
+      "path": "extension/assets/SettingsTab-BMYP9Tsu.js",
+      "bytes": 16886,
+      "sha256": "ab268e53895bd63cadcb9139f790e0345cd390446c1ca39121c7e1a0641e739d"
     },
     {
-      "path": "extension/assets/SettingsTab-CAyw3CYK.js",
-      "bytes": 13184,
-      "sha256": "f4889c77dca9b06973834518e99fa4f22f33239c3ae0585da81b8c6c19f3d5fb"
-    },
-    {
-      "path": "extension/assets/sidebar-BcNflXhk.js",
+      "path": "extension/assets/sidebar-Dy054vcj.js",
       "bytes": 45298,
-      "sha256": "f379b52dae816a86f55f097c94bd1a64710616d2fb56874580e71cb501212220"
-    },
-    {
-      "path": "extension/assets/sidebar-HmI0RTqV.js",
-      "bytes": 45075,
-      "sha256": "3a6aab76f67a9302fe229e1b3f2158b80fd88d74636d814dd100e994dddbdae6"
+      "sha256": "3160b9ea1234c0e1235ed68a9b2dbbf4fb865ce5d7d0a8110b0e8bb88fbff29c"
     },
     {
       "path": "extension/assets/studio-BEhStiK5.js",
       "bytes": 8578,
       "sha256": "12efab283693e8a960cb8c600c7f67b4be0051b1cf3165d30ee2d3eb33a65b5c"
-    },
-    {
-      "path": "extension/assets/studio-DvPq02V-.js",
-      "bytes": 8578,
-      "sha256": "f96beac7a77ba68b5d3521e3320b21fe521c70cf44ffdf39f543f841b38f4295"
     },
     {
       "path": "extension/assets/transformEngine-8attL6Tu.js",
@@ -198,11 +138,6 @@
       "path": "extension/assets/upload-Df8-rdhL.js",
       "bytes": 1953,
       "sha256": "8ca374808d7eb362dab0e9c6455312f1556ac407fd3c95b28c5e366a67e395de"
-    },
-    {
-      "path": "extension/assets/upload-DHfzo8wZ.js",
-      "bytes": 1979,
-      "sha256": "0938dae365e405a0e63278e15ec37694313b67070facf3ad0cee35f8da868a59"
     },
     {
       "path": "extension/assets/videoMergeEngine-DxyZbije.js",
@@ -218,11 +153,6 @@
       "path": "extension/assets/workflow-ebHYZ2pK.js",
       "bytes": 243014,
       "sha256": "4f9943d0d9c1cb9c743938b49ae2f3ed3d9680505be6a1933f597ea99764af7d"
-    },
-    {
-      "path": "extension/assets/workflow-oGiwKqdG.js",
-      "bytes": 230369,
-      "sha256": "88eb328572aabe76af7583673a2d7848a6a4b9b98586089d62c88e0b691c03ca"
     },
     {
       "path": "extension/background.js",
@@ -267,17 +197,17 @@
     {
       "path": "extension/manifest.json",
       "bytes": 2476,
-      "sha256": "4f2c8fed866431fcb753047d5e3738722c9448e0a13b456761fda3d6a7aa5fbe"
+      "sha256": "9e446ffce308076337f3137f3c759e0ca8037f0f3dae1d215c265c3b6554fc0b"
     },
     {
       "path": "extension/settings.html",
       "bytes": 1103,
-      "sha256": "e0fdf8bf43797a5afa6c97b94f0cf376d9698ae64a3565ad2770c987e9f605ac"
+      "sha256": "f96024a4da30aec530a9818e37e1aa82d878ee0851e92f30d8c2afece140a21c"
     },
     {
       "path": "extension/sidebar.html",
       "bytes": 1390,
-      "sha256": "6ab280d6a83fd61b9474bbfa2f1eb0904cc134ef23bce0a72197dea237914c77"
+      "sha256": "c1e0c72adf6ce6df2bbf347fed26baada520eb07a6f5635dbe1f7f6c47d636da"
     },
     {
       "path": "extension/studio.html",
@@ -290,5 +220,5 @@
       "sha256": "f6bd28ed73dd18203e016035e066b870fd5264715259f878de7b87542b6ed8d7"
     }
   ],
-  "commit": "bce22a88166111bb49c5acd4faa3e8a53867a388"
+  "commit": "cccc3d19e617a7ae0f30e8006ccc68910f29993e"
 }
