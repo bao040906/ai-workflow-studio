@@ -49,8 +49,23 @@ export async function fileAgentAction(action, request) {
   if(action==='edit-stop')return stopEditorJob(request);
   if (action === 'choose-directory') {
     if (process.platform !== 'win32') throw Error('Folder picker hiện hỗ trợ Windows; nhập đường dẫn thư mục thủ công.');
-    const script = `Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'AI Workflow Studio - Chon thu muc luu video'; if ($d.ShowDialog() -eq 'OK') { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; [Console]::Write($d.SelectedPath) }; $d.Dispose()`;
-    const { stdout } = await exec('powershell.exe', ['-NoProfile', '-STA', '-Command', script], { windowsHide: true, timeout: 180000 });
+    const powershell = path.join(process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const scripts = [
+      `$ErrorActionPreference = 'Stop'; try { $shell = New-Object -ComObject Shell.Application; $folder = $shell.BrowseForFolder(0, 'AI Workflow Studio - Chon thu muc luu video', 0, 0); if ($folder -and $folder.Self.Path) { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [Console]::Write($folder.Self.Path) } } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }`,
+      `$ErrorActionPreference = 'Stop'; try { Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; try { $d.Description = 'AI Workflow Studio - Chon thu muc luu video'; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); [Console]::Write($d.SelectedPath) } } finally { $d.Dispose() } } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }`,
+    ];
+    let stdout = '';
+    const failures = [];
+    for (const script of scripts) {
+      try {
+        ({ stdout } = await exec(powershell, ['-NoLogo', '-NoProfile', '-STA', '-Command', script], { windowsHide: true, timeout: 180000, maxBuffer: 64 * 1024, encoding: 'utf8' }));
+        break;
+      } catch (error) {
+        const detail = String(error?.stderr || error?.stdout || '').trim().slice(0, 140);
+        failures.push(detail || String(error?.code || error?.message || 'unknown error').slice(0, 80));
+      }
+    }
+    if (failures.length === scripts.length) throw Error(`FOLDER_PICKER_FAILED: ${failures.join(' | ').slice(0, 220)}`);
     if (!stdout.trim()) return { cancelled: true };
     return { directory: await validateOutputDirectory(stdout.trim()) };
   }

@@ -1,0 +1,223 @@
+{
+  "schema": 1,
+  "app": "ai-workflow-studio",
+  "version": "1.6.147",
+  "notes": "Sửa hộp thoại chọn thư mục lưu video trên Windows, thêm phương án dự phòng và hiển thị lỗi cụ thể.",
+  "files": [
+    {
+      "path": "bridge/aninail-shopify.mjs",
+      "bytes": 211,
+      "sha256": "6a4bcf7f5da2b2f6d52fb6a9d586180311306fb37177f4b0a1235e90628db766"
+    },
+    {
+      "path": "bridge/bridge.mjs",
+      "bytes": 29246,
+      "sha256": "3f2c93b99dddb7e1d91ae9ec6ac5dc059fdeb194e1fd25f386eddef5c33a10f5"
+    },
+    {
+      "path": "bridge/dragon-catalog.mjs",
+      "bytes": 15536,
+      "sha256": "fd60c1c4a3f5db755ec5faaaec07bfa85dee72867c9959b5a7534949098475d5"
+    },
+    {
+      "path": "bridge/dragon-shopify.mjs",
+      "bytes": 436,
+      "sha256": "10f95c9d0e54c80d0fb5ede186106e382588775632889c8178b3886098e68133"
+    },
+    {
+      "path": "bridge/file-agent.mjs",
+      "bytes": 6001,
+      "sha256": "5a3f9c0f924f846d7615122f408c0cc35465fa1878d139dc7bcf10022465cb3c"
+    },
+    {
+      "path": "bridge/package.json",
+      "bytes": 248,
+      "sha256": "1ee52a55c9546c587fefc87c186c29cf178074dec9382d8128839c1695761cc6"
+    },
+    {
+      "path": "bridge/release-info.json",
+      "bytes": 54,
+      "sha256": "7b535cbf2db286e549a50a0b32f70d9b6287a1e854dbd91b1329551b054e1b47"
+    },
+    {
+      "path": "bridge/shopify-catalog.mjs",
+      "bytes": 9879,
+      "sha256": "bca3eb5a7585a0706f8bf7bd6d3c83188256e58fcec8b9820ed38658d2729a81"
+    },
+    {
+      "path": "bridge/updater.mjs",
+      "bytes": 11699,
+      "sha256": "1f86ffe2071aa4b7a2c801e9df54fa96f204e31e6409269586c5fadc8ac80791"
+    },
+    {
+      "path": "bridge/video-editor.mjs",
+      "bytes": 11057,
+      "sha256": "43e8f05b8368445b6b3ad741f5afa0f5d460f9bdf8e0a2da98850009c6c44712"
+    },
+    {
+      "path": "extension/assets/AgentPanel-CH50k4u6.css",
+      "bytes": 10967,
+      "sha256": "ece69439426f7cd6f84f9d8fbdddf5025f2e25f366e545c3a511756ce4cec68a"
+    },
+    {
+      "path": "extension/assets/AgentPanel-D4-WPcLv.js",
+      "bytes": 22214,
+      "sha256": "7f0052c19ab419ff4f04d23742163e990874503685f8a7c9b47479e07d7f675c"
+    },
+    {
+      "path": "extension/assets/chromeStorage-2DsdGYDp.js",
+      "bytes": 103841,
+      "sha256": "26b9ce8015a05e04731a3ddb2c9547866bdddcdc40cc9c7897eb63e230eb5391"
+    },
+    {
+      "path": "extension/assets/client-Bi2ydLwm.js",
+      "bytes": 143632,
+      "sha256": "8d73c4f7466138c7d476132a704d3e63dd86ef45432410af495d0eb4bc56d66b"
+    },
+    {
+      "path": "extension/assets/client-DffNR-MR.css",
+      "bytes": 19646,
+      "sha256": "f3c4813564b6b80d29178a6991e8fad86c81f2a7c3a8a20d851933a176772c60"
+    },
+    {
+      "path": "extension/assets/engine-DgGTbyx3.js",
+      "bytes": 27062,
+      "sha256": "4b151b096223292591fcb40c8967b05db921005718234f6aac80302ff8073e88"
+    },
+    {
+      "path": "extension/assets/input-QQn6mvri.js",
+      "bytes": 5227,
+      "sha256": "08a3bf97e64655d4d56300b9e04d6efc5d440a15d4e2b869ff6433b975bbc691"
+    },
+    {
+      "path": "extension/assets/mediaTransport-Cf9qhn-9.js",
+      "bytes": 11315,
+      "sha256": "1278d5097c7dba421256ef117dcbea852b1751b0af5d1ae363536c28af982724"
+    },
+    {
+      "path": "extension/assets/play-B8Za4WKH.js",
+      "bytes": 1220,
+      "sha256": "b805db83186deeabb11089cdd189791426dd1475ce8440b8dfc9695f5a746da5"
+    },
+    {
+      "path": "extension/assets/queueEngine-DOCZuRwp.js",
+      "bytes": 12390,
+      "sha256": "ec38d04833bfd49bc949c943f1446891d3c50c4cd17b146f6015cd9690590c51"
+    },
+    {
+      "path": "extension/assets/registry-5C6mQb3Y.js",
+      "bytes": 41233,
+      "sha256": "b97e7314a1379dd70ae8c6d9bc5ee208a0774f8bf28d7787a9d8ef727215e08f"
+    },
+    {
+      "path": "extension/assets/settings-B2F_mJnS.js",
+      "bytes": 669,
+      "sha256": "9f4298395f0756b89634f83d710cd9d66f0741e136b2398133c2672fc3a1e373"
+    },
+    {
+      "path": "extension/assets/SettingsTab-BMYP9Tsu.js",
+      "bytes": 16886,
+      "sha256": "ab268e53895bd63cadcb9139f790e0345cd390446c1ca39121c7e1a0641e739d"
+    },
+    {
+      "path": "extension/assets/sidebar-Dy054vcj.js",
+      "bytes": 45298,
+      "sha256": "3160b9ea1234c0e1235ed68a9b2dbbf4fb865ce5d7d0a8110b0e8bb88fbff29c"
+    },
+    {
+      "path": "extension/assets/studio-BEhStiK5.js",
+      "bytes": 8578,
+      "sha256": "12efab283693e8a960cb8c600c7f67b4be0051b1cf3165d30ee2d3eb33a65b5c"
+    },
+    {
+      "path": "extension/assets/transformEngine-8attL6Tu.js",
+      "bytes": 2345,
+      "sha256": "bb429a759bdfa7d35de639568980b052f3973ce57c4c23e370c9c81532d71fec"
+    },
+    {
+      "path": "extension/assets/upload-Df8-rdhL.js",
+      "bytes": 1953,
+      "sha256": "8ca374808d7eb362dab0e9c6455312f1556ac407fd3c95b28c5e366a67e395de"
+    },
+    {
+      "path": "extension/assets/videoMergeEngine-DxyZbije.js",
+      "bytes": 3300,
+      "sha256": "e845dc6df188fa820ba7a301a3badee02474ec41cefb1a63243318fe598290dc"
+    },
+    {
+      "path": "extension/assets/workflow-CSWEzJoF.css",
+      "bytes": 23099,
+      "sha256": "05bc90c7e8c6a7344410ef8f8710d9a0aa5e8ffb72bcdb9d123f664b9ed9b5fb"
+    },
+    {
+      "path": "extension/assets/workflow-ebHYZ2pK.js",
+      "bytes": 243014,
+      "sha256": "4f9943d0d9c1cb9c743938b49ae2f3ed3d9680505be6a1933f597ea99764af7d"
+    },
+    {
+      "path": "extension/background.js",
+      "bytes": 65565,
+      "sha256": "e52fcfc1279fcb64b81a45a6c96ccc611d8441613feff3b4487fc9e81e279efc"
+    },
+    {
+      "path": "extension/canvas-bridge-content.js",
+      "bytes": 4831,
+      "sha256": "4a4502509ccd497c14c7b6fb307b0fa3290a145aaa1a39ba66f9239d476f6c29"
+    },
+    {
+      "path": "extension/canvas-bridge-main.js",
+      "bytes": 7753,
+      "sha256": "196ec0f67ef5e989d81efe0275cade4353294bb059f2a1558fda81227571c6dd"
+    },
+    {
+      "path": "extension/content.js",
+      "bytes": 107408,
+      "sha256": "9335f9a72142923a235d12ed863581101bea2b5fc0bef88b593375299c7879ee"
+    },
+    {
+      "path": "extension/icons/icon-128.png",
+      "bytes": 877,
+      "sha256": "cef242d08121e479f817009aae4415397cdf6c78a94ba92839d6e0771e36e27b"
+    },
+    {
+      "path": "extension/icons/icon-16.png",
+      "bytes": 196,
+      "sha256": "5ca5c1989946f9857a21a1c0f92f0fe3308bf72dcbc62eb53c631108308572a7"
+    },
+    {
+      "path": "extension/icons/icon-32.png",
+      "bytes": 303,
+      "sha256": "96c3fa5e2db68a3ce220e5f2e47a71ef2c676d83f7ec0cc7ce11d916dbef3564"
+    },
+    {
+      "path": "extension/icons/icon-48.png",
+      "bytes": 399,
+      "sha256": "2fa7c872b08c766a0985f094061ac2345936aed1561a9af2d50b89f50d0b9e4a"
+    },
+    {
+      "path": "extension/manifest.json",
+      "bytes": 2476,
+      "sha256": "7aa4caecb7502f9d1b848d4378b5655258ebf15290b9b9630229a322fe96375c"
+    },
+    {
+      "path": "extension/settings.html",
+      "bytes": 1103,
+      "sha256": "f96024a4da30aec530a9818e37e1aa82d878ee0851e92f30d8c2afece140a21c"
+    },
+    {
+      "path": "extension/sidebar.html",
+      "bytes": 1390,
+      "sha256": "c1e0c72adf6ce6df2bbf347fed26baada520eb07a6f5635dbe1f7f6c47d636da"
+    },
+    {
+      "path": "extension/studio.html",
+      "bytes": 1102,
+      "sha256": "70246a0806eb0bbde1a7c803e7acf6adf5fcdf1b4a3fc3208615bc8b73f1ccc6"
+    },
+    {
+      "path": "extension/workflow.html",
+      "bytes": 1262,
+      "sha256": "f6bd28ed73dd18203e016035e066b870fd5264715259f878de7b87542b6ed8d7"
+    }
+  ]
+}
