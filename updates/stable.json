@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "app": "ai-workflow-studio",
-  "version": "1.6.147",
-  "notes": "Sửa hộp thoại chọn thư mục lưu video trên Windows, thêm phương án dự phòng và hiển thị lỗi cụ thể.",
+  "version": "1.6.148",
+  "notes": "Fix folder picker timeout and show Windows dialog",
   "files": [
     {
       "path": "bridge/aninail-shopify.mjs",
@@ -26,8 +26,8 @@
     },
     {
       "path": "bridge/file-agent.mjs",
-      "bytes": 6001,
-      "sha256": "5a3f9c0f924f846d7615122f408c0cc35465fa1878d139dc7bcf10022465cb3c"
+      "bytes": 5920,
+      "sha256": "1e8991199d61fb0aa033a9fb937d9d98bf7ebc27e4df8bbebbffd343def831c9"
     },
     {
       "path": "bridge/package.json",
@@ -37,7 +37,7 @@
     {
       "path": "bridge/release-info.json",
       "bytes": 54,
-      "sha256": "7b535cbf2db286e549a50a0b32f70d9b6287a1e854dbd91b1329551b054e1b47"
+      "sha256": "6c23671377214ce3bbdd7e1d1eb16a1c14ceb2e2e2abe4c015aee2a23637fb90"
     },
     {
       "path": "bridge/shopify-catalog.mjs",
@@ -47,7 +47,7 @@
     {
       "path": "bridge/updater.mjs",
       "bytes": 11699,
-      "sha256": "1f86ffe2071aa4b7a2c801e9df54fa96f204e31e6409269586c5fadc8ac80791"
+      "sha256": "866b12f8c4d59fc74c72c67a8ee1e853fc07d3edaa3cdfd9e3dcd378c19918c2"
     },
     {
       "path": "bridge/video-editor.mjs",
@@ -197,7 +197,7 @@
     {
       "path": "extension/manifest.json",
       "bytes": 2476,
-      "sha256": "7aa4caecb7502f9d1b848d4378b5655258ebf15290b9b9630229a322fe96375c"
+      "sha256": "9fc6077b901276a4ed3c8402878dd6e825b630a20321e43948276dc66ce997da"
     },
     {
       "path": "extension/settings.html",
@@ -220,5 +220,5 @@
       "sha256": "f6bd28ed73dd18203e016035e066b870fd5264715259f878de7b87542b6ed8d7"
     }
   ],
-  "commit": "9bfb87e10d0eb4e5f3409c2fcbe17102b960b149"
+  "commit": "a4d918580730e51920ab5202e5d4cfe199c6498a"
 }
