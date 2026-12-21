@@ -1,4 +1,4 @@
-import{r as u,j as e,R as F,a as z}from"./client-Bi2ydLwm.js";import{q as C}from"./queueEngine-DOCZuRwp.js";import{F as R,P as b,I as U}from"./play-B8Za4WKH.js";import{c as j,U as T}from"./upload-Df8-rdhL.js";import"./chromeStorage-2DsdGYDp.js";import"./registry-5C6mQb3Y.js";import"./mediaTransport-Cf9qhn-9.js";/**
+import{r as u,j as e,R as F,a as z}from"./client-Bi2ydLwm.js";import{q as C}from"./queueEngine-Bg7QGzGD.js";import{F as R,P as b,I as U}from"./play-B8Za4WKH.js";import{c as j,U as T}from"./upload-Df8-rdhL.js";import"./chromeStorage-2DsdGYDp.js";import"./registry-BcM20YgH.js";import"./mediaTransport-Cf9qhn-9.js";/**
  * @license lucide-react v0.468.0 - ISC
  *
  * This source code is licensed under the ISC license.

@@ -5,7 +5,7 @@ import type { CreatePipelineRunInput, PipelineRun } from './schema';
 
 export interface SubmitProductJobInput extends CreatePipelineRunInput {
   prompt: string;
-  provider: string;
+  provider: 'flow' | 'muse';
   model?: string;
   ratio?: string;
   duration?: string;

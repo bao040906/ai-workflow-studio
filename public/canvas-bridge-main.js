@@ -15,7 +15,7 @@
 
   const callExtension = (action, payload) => new Promise((resolve, reject) => {
     const requestId = `canvas-${Date.now()}-${++sequence}`;
-    const timeoutMs = /^A2_AGENT_/.test(action) ? 1000000 : /^A1_AGENT_/.test(action) ? 240000 : action === "FLOW_WEB_SUBMIT" ? 120000 : action === "FLOW_WEB_POLL" ? 90000 : 30000;
+    const timeoutMs = /^A2_AGENT_/.test(action) ? 1000000 : /^A1_AGENT_/.test(action) ? 240000 : action === "FLOW_WEB_SUBMIT" ? 720000 : action === "FLOW_WEB_POLL" ? 90000 : 30000;
     const timer = setTimeout(() => {
       pending.delete(requestId);
       reject(new Error(

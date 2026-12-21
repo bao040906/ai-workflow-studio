@@ -104,7 +104,9 @@ export class FlowAdapter extends BaseAdapter {
     if (typeof window === 'undefined') throw Error('FLOW_RUNTIME_UNAVAILABLE');
     const requestId = `flow-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     return new Promise((resolve, reject) => {
-      const timeoutMs = action === 'FLOW_WEB_SUBMIT' ? 120_000 : action === 'FLOW_WEB_POLL' ? 90_000 : 30_000;
+      // Two frame uploads may need indexing and slot repair before Generate.
+      // Keep the same request alive so Canvas cannot time out and invite a resend.
+      const timeoutMs = action === 'FLOW_WEB_SUBMIT' ? 720_000 : action === 'FLOW_WEB_POLL' ? 90_000 : 30_000;
       const timer = setTimeout(() => {
         window.removeEventListener('message', onMessage);
         reject(new Error(action === 'FLOW_WEB_POLL' ? 'FLOW_POLL_TIMEOUT' : 'FLOW_BRIDGE_TIMEOUT'));

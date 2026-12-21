@@ -426,12 +426,7 @@ export class FlowV2Driver {
     return !chip?.querySelector('[role=alert],[aria-invalid=true],[aria-busy=true]') && chip?.getAttribute('aria-busy') !== 'true';
   }
 
-  /**
-   * Attach all requested reference/frame inputs. If an attach action failed and
-   * the corresponding slot is still empty, retry that attachment once. A slot
-   * that already contains an invalid/loading image is reported instead of
-   * attaching a duplicate.
-   */
+  /** Reconcile each slot before retrying; keep verified inputs and uploads. */
   static async attachInputs(request: any, upload: (image: FlowWireImage) => Promise<unknown>) {
     const targets: Array<{ image: FlowWireImage; slot: 'reference' | 'first' | 'last'; index: number }> = request.frames
       ? ([
@@ -440,6 +435,14 @@ export class FlowV2Driver {
         ].filter(Boolean) as Array<{ image: FlowWireImage; slot: 'first' | 'last'; index: number }>)
       : (request.refMedia || []).map((image: FlowWireImage, index: number) => ({ image, slot: 'reference' as const, index }));
     const attached: any[] = [];
+    // Reopening the picker must reuse the original upload, even when indexing
+    // is slow. Retain rejected promises too: upload acceptance can be ambiguous.
+    const uploads = new Map<FlowWireImage, Promise<unknown>>();
+    const uploadOnce = (image: FlowWireImage) => {
+      let pending = uploads.get(image);
+      if (!pending) { pending = Promise.resolve().then(() => upload(image)); uploads.set(image, pending); }
+      return pending;
+    };
     const attachmentPresent = (slot: 'reference' | 'first' | 'last', index: number) => {
       const composer = this.composer();
       return slot === 'reference'
@@ -467,31 +470,44 @@ export class FlowV2Driver {
         await removeUnverifiedReference();
       }
       if (attachmentPresent(target.slot, target.index)) {
+        await this.wait(() => this.attachmentReady(target.slot, target.index), 'existing Flow input loading', 20000);
+        if (readyMatchesRequest()) continue;
         throw Error(`FLOW_INPUT_PRESENT_BUT_INVALID: ${target.slot}${target.slot === 'reference' ? ` ${target.index + 1}` : ''} exists in the composer but is not loaded; refusing to add a duplicate.`);
       }
-      try {
-        attached.push(await this.attach(target.image, target.slot, upload));
-      } catch (firstError: any) {
-        if (readyMatchesRequest()) continue;
-        await removeUnverifiedReference();
-        if (attachmentPresent(target.slot, target.index)) {
-          throw Error(`FLOW_INPUT_PRESENT_BUT_INVALID: ${target.slot} was selected but did not finish loading (${firstError?.message || firstError}).`);
-        }
-        // A missing library entry means the provider has not finished accepting
-        // the upload. Re-uploading here can create duplicates and race the picker.
-        if (/FLOW_UPLOAD_NOT_INDEXED|FLOW_UPLOAD_PICKER_NOT_READY/.test(firstError?.message || '')) throw firstError;
+      let repaired = false;
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (readyMatchesRequest()) { repaired = true; break; }
         try {
-          attached.push(await this.attach(target.image, target.slot, upload));
-        } catch (repairError: any) {
-          if (readyMatchesRequest()) continue;
-          await removeUnverifiedReference();
-          throw Error(`FLOW_INPUT_REPAIR_FAILED: could not attach missing ${target.slot}${target.slot === 'reference' ? ` ${target.index + 1}` : ''}; first attempt: ${firstError?.message || firstError}; repair attempt: ${repairError?.message || repairError}`);
+          attached.push(await this.attach(target.image, target.slot, uploadOnce));
+          await this.wait(readyMatchesRequest, 'verify attached Flow ' + target.slot, 20000);
+          repaired = true;
+          break;
+        } catch (error: any) {
+          lastError = error;
+          if (readyMatchesRequest()) { repaired = true; break; }
+          if (attachmentPresent(target.slot, target.index)) {
+            // Selection may have succeeded before a slow thumbnail rerender.
+            // Wait for that exact slot instead of inserting another image.
+            try { await this.wait(readyMatchesRequest, 'Flow ' + target.slot + ' still loading', 20000); repaired = true; break; }
+            catch { throw error; }
+          }
+          if (!/FLOW_TIMEOUT|FLOW_UPLOAD_NOT_INDEXED|FLOW_UPLOAD_PICKER_NOT_READY/.test(String(error?.message || error))) throw error;
+          if (attempt < 2) {
+            console.warn('[AI Workflow Studio] Rechecking missing Flow input', {slot: target.slot, attempt: attempt + 1});
+            // Close only the asset picker left by this attachment attempt.
+            const search = this.assetSearch();
+            if (search) {
+              search.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', code:'Escape', bubbles:true}));
+              await this.wait(() => !this.assetSearch(), 'close stale Flow asset picker', 5000);
+            }
+          }
         }
       }
-      if (!this.attachmentReady(target.slot, target.index)) {
-        throw Error(`FLOW_INPUT_NOT_VERIFIED: ${target.slot}${target.slot === 'reference' ? ` ${target.index + 1}` : ''} is not ready after attachment.`);
-      }
+      if (!repaired) throw Error(`FLOW_INPUT_REPAIR_FAILED: ${target.slot} is still missing after three checks: ${String(lastError)}`);
     }
+    this.assertFramesReady(request);
+    this.assertReferencesReady(request.frames ? {} : request);
     return attached;
   }
 

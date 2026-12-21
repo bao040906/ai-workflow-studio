@@ -355,18 +355,22 @@
       const chip = image.closest("flow-image-ingredient-chip, .frame-trigger");
       return !chip?.querySelector("[role=alert],[aria-invalid=true],[aria-busy=true]") && chip?.getAttribute("aria-busy") !== "true";
     }
-    /**
-     * Attach all requested reference/frame inputs. If an attach action failed and
-     * the corresponding slot is still empty, retry that attachment once. A slot
-     * that already contains an invalid/loading image is reported instead of
-     * attaching a duplicate.
-     */
+    /** Reconcile each slot before retrying; keep verified inputs and uploads. */
     static async attachInputs(request, upload) {
       const targets = request.frames ? [
         request.frames.firstFrame && { image: request.frames.firstFrame, slot: "first", index: 0 },
         request.frames.lastFrame && { image: request.frames.lastFrame, slot: "last", index: 0 }
       ].filter(Boolean) : (request.refMedia || []).map((image, index) => ({ image, slot: "reference", index }));
       const attached = [];
+      const uploads = /* @__PURE__ */ new Map();
+      const uploadOnce = (image) => {
+        let pending = uploads.get(image);
+        if (!pending) {
+          pending = Promise.resolve().then(() => upload(image));
+          uploads.set(image, pending);
+        }
+        return pending;
+      };
       const attachmentPresent = (slot, index) => {
         const composer = this.composer();
         return slot === "reference" ? this.images(composer).length > index : !!composer.querySelectorAll(".frame-trigger")[slot === "first" ? 0 : 1]?.querySelector("img");
@@ -389,29 +393,52 @@
           await removeUnverifiedReference();
         }
         if (attachmentPresent(target.slot, target.index)) {
+          await this.wait(() => this.attachmentReady(target.slot, target.index), "existing Flow input loading", 2e4);
+          if (readyMatchesRequest()) continue;
           throw Error(`FLOW_INPUT_PRESENT_BUT_INVALID: ${target.slot}${target.slot === "reference" ? ` ${target.index + 1}` : ""} exists in the composer but is not loaded; refusing to add a duplicate.`);
         }
-        try {
-          attached.push(await this.attach(target.image, target.slot, upload));
-        } catch (firstError) {
-          if (readyMatchesRequest()) continue;
-          await removeUnverifiedReference();
-          if (attachmentPresent(target.slot, target.index)) {
-            throw Error(`FLOW_INPUT_PRESENT_BUT_INVALID: ${target.slot} was selected but did not finish loading (${firstError?.message || firstError}).`);
+        let repaired = false;
+        let lastError;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if (readyMatchesRequest()) {
+            repaired = true;
+            break;
           }
-          if (/FLOW_UPLOAD_NOT_INDEXED|FLOW_UPLOAD_PICKER_NOT_READY/.test(firstError?.message || "")) throw firstError;
           try {
-            attached.push(await this.attach(target.image, target.slot, upload));
-          } catch (repairError) {
-            if (readyMatchesRequest()) continue;
-            await removeUnverifiedReference();
-            throw Error(`FLOW_INPUT_REPAIR_FAILED: could not attach missing ${target.slot}${target.slot === "reference" ? ` ${target.index + 1}` : ""}; first attempt: ${firstError?.message || firstError}; repair attempt: ${repairError?.message || repairError}`);
+            attached.push(await this.attach(target.image, target.slot, uploadOnce));
+            await this.wait(readyMatchesRequest, "verify attached Flow " + target.slot, 2e4);
+            repaired = true;
+            break;
+          } catch (error) {
+            lastError = error;
+            if (readyMatchesRequest()) {
+              repaired = true;
+              break;
+            }
+            if (attachmentPresent(target.slot, target.index)) {
+              try {
+                await this.wait(readyMatchesRequest, "Flow " + target.slot + " still loading", 2e4);
+                repaired = true;
+                break;
+              } catch {
+                throw error;
+              }
+            }
+            if (!/FLOW_TIMEOUT|FLOW_UPLOAD_NOT_INDEXED|FLOW_UPLOAD_PICKER_NOT_READY/.test(String(error?.message || error))) throw error;
+            if (attempt < 2) {
+              console.warn("[AI Workflow Studio] Rechecking missing Flow input", { slot: target.slot, attempt: attempt + 1 });
+              const search = this.assetSearch();
+              if (search) {
+                search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+                await this.wait(() => !this.assetSearch(), "close stale Flow asset picker", 5e3);
+              }
+            }
           }
         }
-        if (!this.attachmentReady(target.slot, target.index)) {
-          throw Error(`FLOW_INPUT_NOT_VERIFIED: ${target.slot}${target.slot === "reference" ? ` ${target.index + 1}` : ""} is not ready after attachment.`);
-        }
+        if (!repaired) throw Error(`FLOW_INPUT_REPAIR_FAILED: ${target.slot} is still missing after three checks: ${String(lastError)}`);
       }
+      this.assertFramesReady(request);
+      this.assertReferencesReady(request.frames ? {} : request);
       return attached;
     }
     static assetSearch() {
