@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "app": "ai-workflow-studio",
-  "version": "1.6.152",
-  "notes": "Keep picker settling only for Flow start/end video frames; remove fixed waits from other steps",
+  "version": "1.6.153",
+  "notes": "Remove workflow spacing from image creation and detect completed images faster; keep video frame settling",
   "files": [
     {
       "path": "bridge/aninail-shopify.mjs",
@@ -37,7 +37,7 @@
     {
       "path": "bridge/release-info.json",
       "bytes": 54,
-      "sha256": "6d4d45b0db3f6bd4891b8d1963fe79f86ff5b601128cff963a3d5ba78f702ef7"
+      "sha256": "6810fb884c784666706807c7b64009d456dcd924b573dd9d0d7f5afa0df21bc2"
     },
     {
       "path": "bridge/shopify-catalog.mjs",
@@ -47,7 +47,7 @@
     {
       "path": "bridge/updater.mjs",
       "bytes": 11699,
-      "sha256": "f6a163cba9ab1bc240db1a15abe682c69c37d6454ba61df59cf34fb559c65f78"
+      "sha256": "c27e76cb67bbff9c30c7c1f5978ae0c9272a6fb9895c5da0963ee0d9c7037ba2"
     },
     {
       "path": "bridge/video-editor.mjs",
@@ -80,9 +80,9 @@
       "sha256": "f3c4813564b6b80d29178a6991e8fad86c81f2a7c3a8a20d851933a176772c60"
     },
     {
-      "path": "extension/assets/engine-DENAFUl8.js",
-      "bytes": 27062,
-      "sha256": "0ad68363bee498063c511140d72aede65cd9da6def59683ad04d388207e68690"
+      "path": "extension/assets/engine-BAOSBatw.js",
+      "bytes": 27203,
+      "sha256": "316ce06f806ad361e8b12498e7bebf5959d594f1e687d96ca1225fa9cae5ad87"
     },
     {
       "path": "extension/assets/input-QQn6mvri.js",
@@ -145,19 +145,19 @@
       "sha256": "e845dc6df188fa820ba7a301a3badee02474ec41cefb1a63243318fe598290dc"
     },
     {
-      "path": "extension/assets/workflow-BZuyBcNu.js",
-      "bytes": 243014,
-      "sha256": "d154123fda6498c6dcba49e76e5a84a2be22f64c9eb1fc1d111f9f0f4aa76247"
-    },
-    {
       "path": "extension/assets/workflow-CSWEzJoF.css",
       "bytes": 23099,
       "sha256": "05bc90c7e8c6a7344410ef8f8710d9a0aa5e8ffb72bcdb9d123f664b9ed9b5fb"
     },
     {
+      "path": "extension/assets/workflow-DEo06Qog.js",
+      "bytes": 243014,
+      "sha256": "87df6b2f1c122c92dfda5991f5eb2bc6ca8a7a4c14e54984fc96bca19e23108a"
+    },
+    {
       "path": "extension/background.js",
       "bytes": 65565,
-      "sha256": "ff3712e0b2c7fcd26313a7c3e2ca4c246c902636851b49fc5072dd313ca8965d"
+      "sha256": "56b10755a6cffe59df58531ab0602af36a60c1c3f8c56bee2cc28e04831818b1"
     },
     {
       "path": "extension/canvas-bridge-content.js",
@@ -197,7 +197,7 @@
     {
       "path": "extension/manifest.json",
       "bytes": 2476,
-      "sha256": "f6a73fbcf3ed03fa2c4604862cb5163bebae87ea94c3955360edcaa69ff2053f"
+      "sha256": "b0554984a075dbd5c1574a30142d3206b0fa3b1f5bf1eb040e762ba89c89322c"
     },
     {
       "path": "extension/settings.html",
@@ -217,8 +217,8 @@
     {
       "path": "extension/workflow.html",
       "bytes": 1262,
-      "sha256": "34f1d1821f9562c05bd77a82bf737620d2950a37d17c3626aedddeb977198402"
+      "sha256": "99fd593b42236eb71de2679f1fd66d785daa645faa77052a592144ef77506972"
     }
   ],
-  "commit": "92c4fe553c6691ce76254dc8178d1941337a84b9"
+  "commit": "411dda3eeb150e56476ab5f87e384fce700d5bd4"
 }
