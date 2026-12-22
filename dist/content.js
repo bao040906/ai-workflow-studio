@@ -328,7 +328,6 @@
       if (!remove) throw this.frameMismatch(slot);
       remove.click();
       await this.wait(() => !this.composer().querySelectorAll(".frame-trigger")[slot === "first" ? 0 : 1]?.querySelector("img"), "remove incorrect " + slot + " frame", 1e4);
-      await this.pause();
     }
     static assertFramesReady(request) {
       if (!request.frames) return;
@@ -468,7 +467,7 @@
                 search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
                 await this.wait(() => !this.assetSearch(), "close stale Flow asset picker", 5e3);
               }
-              await this.pause(1e3 * (attempt + 1));
+              if (target.slot !== "reference") await this.pause(1e3 * (attempt + 1));
             }
           }
         }
@@ -543,7 +542,6 @@
         previous.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
         await this.wait(() => !this.assetSearch(), "previous frame picker closed", 1e4);
       }
-      await this.pause();
       const composer = this.composer();
       if (slot === "reference") {
         const trigger = this.button(["Th\xEAm th\xE0nh ph\u1EA7n v\xE0o \xF4 nh\u1EADp c\xE2u l\u1EC7nh", "Add to prompt"], composer);
@@ -557,7 +555,7 @@
         empty.click();
       }
       await this.wait(() => this.assetSearch(), "asset picker");
-      await this.pause();
+      if (slot !== "reference") await this.pause(700);
     }
     static async attach(image, slot, upload) {
       const before = this.images().length;
@@ -600,7 +598,6 @@
         activeSearch.dispatchEvent(new Event("input", { bubbles: true }));
       };
       searchByName(expectedName);
-      await this.pause(1e3);
       const expectedSource = isFlowAsbUrl(image.url) && !image.base64 && !reuploadAsb ? canonicalizeFlowMediaUrl(image.url) : this.flowLibraryAssetUrl(expectedName);
       const optionSource = (option2) => {
         const urls = Array.from(option2.querySelectorAll("img")).flatMap((img) => [img.currentSrc, img.src, img.getAttribute("src")]).filter((value) => !!value);
@@ -622,10 +619,10 @@
         }
         return void 0;
       };
-      const option = await this.waitStable(() => findExactOption(expectedName), "stable exact Flow image", 45e3);
+      const readExactOption = () => findExactOption(expectedName);
+      const option = slot === "reference" ? await this.wait(readExactOption, "exact Flow image", 45e3) : await this.waitStable(readExactOption, "stable exact Flow frame image", 45e3);
       const selectedOptionSource = optionSource(option);
       option.click();
-      await this.pause(1e3);
       const attachedChip = () => {
         if (this.composer().querySelectorAll("flow-video-ingredient-chip").length > beforeVideos) {
           throw Error(
@@ -644,12 +641,17 @@
       );
       if (next instanceof HTMLButtonElement) next.click();
       let chip = await this.wait(attachedChip, "reference attached", 45e3);
-      await this.waitStable(() => {
+      const readAttachedSource = () => {
         const live = attachedChip();
         if (!(live instanceof HTMLImageElement) || !live.complete || live.naturalWidth <= 0 || live.closest("[aria-busy=true]")) return false;
         chip = live;
         return live.currentSrc || live.src || false;
-      }, "attached image stable after Flow rerender", 45e3);
+      };
+      if (slot === "reference") {
+        await this.wait(readAttachedSource, "attached image loaded after Flow rerender", 45e3);
+      } else {
+        await this.waitStable(readAttachedSource, "attached frame stable after Flow rerender", 45e3);
+      }
       if (slot === "reference") {
         const actualSource = chip.currentSrc || chip.src || chip.getAttribute("src") || "";
         if (!isFlowAsbUrl(actualSource)) {

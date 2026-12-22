@@ -369,7 +369,6 @@ export class FlowV2Driver {
     if (!remove) throw this.frameMismatch(slot);
     remove.click();
     await this.wait(() => !this.composer().querySelectorAll('.frame-trigger')[slot === 'first' ? 0 : 1]?.querySelector('img'), 'remove incorrect ' + slot + ' frame', 10000);
-    await this.pause();
   }
 
   static assertFramesReady(request: any) {
@@ -536,7 +535,7 @@ export class FlowV2Driver {
               search.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', code:'Escape', bubbles:true}));
               await this.wait(() => !this.assetSearch(), 'close stale Flow asset picker', 5000);
             }
-            await this.pause(1000 * (attempt + 1));
+            if (target.slot !== 'reference') await this.pause(1000 * (attempt + 1));
           }
         }
       }
@@ -641,7 +640,6 @@ export class FlowV2Driver {
       previous.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', code:'Escape', bubbles:true}));
       await this.wait(() => !this.assetSearch(), 'previous frame picker closed', 10000);
     }
-    await this.pause();
     const composer = this.composer();
     if (slot === 'reference') {
       const trigger = this.button(['Thêm thành phần vào ô nhập câu lệnh', 'Add to prompt'], composer);
@@ -656,7 +654,9 @@ export class FlowV2Driver {
     }
     // Flow's current picker is a CDK overlay without role=listbox, including when empty.
     await this.wait(() => this.assetSearch(), 'asset picker');
-    await this.pause();
+    // Flow needs a short settle only for start/end frame controls. Prompt
+    // references and earlier workflow nodes already run reliably without it.
+    if (slot !== 'reference') await this.pause(700);
   }
 
   static async attach(
@@ -716,9 +716,6 @@ export class FlowV2Driver {
     };
 
     searchByName(expectedName);
-    // Flow debounces search; old results/selection can remain during that delay.
-    await this.pause(1000);
-
     const expectedSource = isFlowAsbUrl(image.url) && !image.base64 && !reuploadAsb
       ? canonicalizeFlowMediaUrl(image.url!)
       : this.flowLibraryAssetUrl(expectedName);
@@ -765,10 +762,12 @@ export class FlowV2Driver {
 
     // Exact name plus source, held stable after search debounce. A broad prefix
     // can silently reuse the first frame, so never fall back to its first match.
-    const option = await this.waitStable(() => findExactOption(expectedName), 'stable exact Flow image', 45000);
+    const readExactOption = () => findExactOption(expectedName);
+    const option = slot === 'reference'
+      ? await this.wait(readExactOption, 'exact Flow image', 45000)
+      : await this.waitStable(readExactOption, 'stable exact Flow frame image', 45000);
     const selectedOptionSource = optionSource(option);
     option.click();
-    await this.pause(1000);
     const attachedChip = () => {
       if (this.composer().querySelectorAll('flow-video-ingredient-chip').length > beforeVideos) {
         throw Error(
@@ -793,12 +792,17 @@ export class FlowV2Driver {
     );
     if (next instanceof HTMLButtonElement) next.click();
     let chip = await this.wait(attachedChip, 'reference attached', 45000);
-    await this.waitStable(() => {
+    const readAttachedSource = () => {
       const live = attachedChip();
       if (!(live instanceof HTMLImageElement) || !live.complete || live.naturalWidth <= 0 || live.closest('[aria-busy=true]')) return false;
       chip = live;
       return live.currentSrc || live.src || false;
-    }, 'attached image stable after Flow rerender', 45000);
+    };
+    if (slot === 'reference') {
+      await this.wait(readAttachedSource, 'attached image loaded after Flow rerender', 45000);
+    } else {
+      await this.waitStable(readAttachedSource, 'attached frame stable after Flow rerender', 45000);
+    }
     if (slot === 'reference') {
       const actualSource = chip.currentSrc || chip.src || chip.getAttribute('src') || '';
       if (!isFlowAsbUrl(actualSource)) {

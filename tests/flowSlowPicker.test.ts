@@ -22,6 +22,19 @@ it('never uses a preview button to clear a frame without an explicit remove acti
  const click=vi.spyOn(document.querySelector('button')!,'click');
  await expect(D.removeStaleFrame('last')).rejects.toThrow('FLOW_FRAME_MISMATCH');expect(click).not.toHaveBeenCalled();
 });
+it('adds the picker settle delay only for start/end video frames',async()=>{
+ document.body.innerHTML='<flow-base-prompt-box><button class="reference">Add to prompt</button><div class="frame-trigger"><button class="empty-chip">First</button></div><div class="frame-trigger"><button class="empty-chip">Last</button></div></flow-base-prompt-box>';
+ const composer=document.querySelector('flow-base-prompt-box') as HTMLElement;
+ const reference=composer.querySelector<HTMLButtonElement>('.reference')!;
+ vi.spyOn(D,'composer').mockReturnValue(composer as any);
+ vi.spyOn(D,'assetSearch').mockReturnValue(undefined as any);
+ vi.spyOn(D,'button').mockReturnValue(reference as any);
+ vi.spyOn(D,'wait').mockResolvedValue(document.createElement('input') as any);
+ const pause=vi.spyOn(D,'pause').mockResolvedValue();
+ await D.openPicker('reference');expect(pause).not.toHaveBeenCalled();
+ await D.openPicker('first');await D.openPicker('last');
+ expect(pause.mock.calls).toEqual([[700],[700]]);
+});
 it('attaches the exact second image despite delayed search and a replaced thumbnail',async()=>{
  const firstUrl='https://flow.google.com/asb/natural',lastUrl='https://flow.google.com/asb/finished';
  document.body.innerHTML=`<flow-base-prompt-box><div class="frame-trigger"><img src="${firstUrl}"></div><div class="frame-trigger"></div></flow-base-prompt-box>`;
