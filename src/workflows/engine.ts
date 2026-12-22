@@ -192,7 +192,7 @@ export class WorkflowEngine {
         }
         if(options.stopOnError)stopped=true;
       }
-      if(options.delaySeconds)await new Promise(resolve=>setTimeout(resolve,Math.min(60,Math.max(0,options.delaySeconds!))*1000));
+      if(options.delaySeconds && node.data.type === 'flow_generate' && node.data.config?.mediaType === 'Video')await new Promise(resolve=>setTimeout(resolve,Math.min(60,Math.max(0,options.delaySeconds!))*1000));
     };
     if(options.parallel){
       const pending=new Map<string,Promise<void>>();
@@ -326,7 +326,7 @@ export class WorkflowEngine {
           ) {
             if (isTransientPollTimeout(busyRes)) busyTimeoutRetries += 1;
             else busyTimeoutRetries = 0;
-            await new Promise(resolve => setTimeout(resolve, 3000));
+            await new Promise(resolve => setTimeout(resolve, submitPayload.mediaType === 'Video' ? 3000 : 750));
             const nextHandle = busyRes.executionHandle || res.executionHandle;
             if (!hasValidFlowHandle(nextHandle)) {
               throw new Error('FLOW_BUSY_HANDLE_MISSING: Flow lost the active task result handle while it was being reconciled. Inspect the Flow tab before retrying.');
@@ -380,7 +380,7 @@ export class WorkflowEngine {
           }
           if (isTransientPollTimeout(res)) pollTimeoutRetries += 1;
           else pollTimeoutRetries = 0;
-          await new Promise(resolve=>setTimeout(resolve,3000));
+          await new Promise(resolve=>setTimeout(resolve,submitPayload.mediaType === 'Video' ? 3000 : 750));
           res=await adapter.getJobStatus(res.executionHandle);
         }
         if (!res.success || res.state!=='completed' || !res.outputs || res.outputs.length === 0) {

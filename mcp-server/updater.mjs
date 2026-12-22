@@ -4,7 +4,7 @@ import {fileURLToPath} from 'node:url';
 import {createHash,randomUUID} from 'node:crypto';
 
 export const REPOSITORY='bao040906/ai-workflow-studio';
-export const RUNNING_VERSION='1.6.152';
+export const RUNNING_VERSION='1.6.153';
 const home=path.dirname(fileURLToPath(import.meta.url));
 let locked=false;
 const bridgeFiles=new Set(['bridge.mjs','file-agent.mjs','video-editor.mjs','updater.mjs','release-info.json','package.json','aninail-shopify.mjs','dragon-catalog.mjs','dragon-shopify.mjs','shopify-catalog.mjs']);
