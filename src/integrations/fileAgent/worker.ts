@@ -12,6 +12,7 @@ type Phase = 'pending' | 'preparing' | 'submitting' | 'running' | 'download_star
 const UNCERTAIN_PHASES: Phase[] = ['submitting','running','download_starting','downloading'];
 export interface FileAgentItem { product: SelectedCatalogProduct; phase: Phase; filename: string; downloadId?: number; finalPath?: string }
 export interface FileAgentBatch {
+  queueId?: string;
   id: string; tabId: number; workflowId: string; provider: 'flow'|'muse'; directory: string;
   items: FileAgentItem[]; status: 'running'|'paused'|'stopped'|'error'|'completed'; message: string; updatedAt: number;
 }
@@ -96,9 +97,19 @@ async function start(payload: any, tabId?: number) {
     }};
   });
   const batch: FileAgentBatch = {id,tabId:canvasId,workflowId:template.workflowId,provider:payload.provider,directory,items,status:'running',message:'Đang chuẩn bị sản phẩm đầu tiên…',updatedAt:Date.now()};
+  batch.queueId=(await chrome.storage.local.get('aiws_file_agent_draft')).aiws_file_agent_draft?.queueId;
   stopRequestedBatchId=undefined;
   await write(batch); await chrome.alarms.create('FILE_AGENT_WATCH',{periodInMinutes:1});
   void tickFileAgent(); return batch;
+}
+
+async function dequeue(batch: FileAgentBatch, items: FileAgentItem[]) {
+  const key='aiws_file_agent_draft';
+  const draft=(await chrome.storage.local.get(key))[key];
+  // A reimport is a new queue even when it contains identical product links.
+  if (!batch.queueId || draft?.queueId!==batch.queueId) return;
+  const urls=new Set(items.map(item=>item.product.productUrl));
+  await chrome.storage.local.set({[key]:{...draft,products:(draft.products||[]).filter((p:FileProduct)=>!urls.has(p.productUrl))}});
 }
 
 /** One durable product at a time; accepted/ambiguous provider submissions are never replayed. */
@@ -182,6 +193,7 @@ export async function tickFileAgent() {
       if (await stopAtCheckpoint(batch)) return;
       const saved = await bridge('save-video',{directory:batch.directory,sourcePath:download.filename,filename:item.filename});
       item.finalPath=saved.finalPath;item.phase='saved';if(batch.items.every(i=>i.phase==='saved')){batch.status='completed';await chrome.alarms.clear('FILE_AGENT_WATCH');}batch.message=`Đã lưu ${index}/${batch.items.length} video · ${saved.finalPath}`;await write(batch);
+      await dequeue(batch,[item]);
       await syncCanvasProductRuns(batch.tabId).catch(()=>{});
       // Trigger the next product immediately while the worker is alive; alarm recovers after suspension.
       if (!(await stopRequested(batch.id))) setTimeout(()=>void tickFileAgent(),1000);
@@ -205,6 +217,7 @@ async function stopFileAgent(): Promise<{batch:FileAgentBatch}> {
     : 'Đã dừng Agent 1 trước khi gửi job video. Có thể chọn dòng và tạo lô mới.';
   await write(batch);
   await chrome.alarms.clear('FILE_AGENT_WATCH');
+  await dequeue(batch,batch.items);
   for (const item of batch.items) if (item.phase==='downloading' && item.downloadId) await cancelAgentDownload(item.downloadId);
   return {batch};
 }
@@ -229,7 +242,7 @@ export async function agentAction(action: string, payload: any = {}, tabId?: num
   if (action==='A1_AGENT_FETCH') return {text:await fetchInputText(payload.url)};
   if (action==='A1_AGENT_FOLDER') return bridge('choose-directory',{});
   if (action==='A1_AGENT_STATE') return {batch:await readFileBatch(),draft:(await chrome.storage.local.get('aiws_file_agent_draft')).aiws_file_agent_draft};
-  if (action==='A1_AGENT_DRAFT') {await chrome.storage.local.set({aiws_file_agent_draft:payload});return {};}
+  if (action==='A1_AGENT_DRAFT') {const draft={...payload,queueId:crypto.randomUUID()};await chrome.storage.local.set({aiws_file_agent_draft:draft});return {draft};}
   if (action==='A1_AGENT_START') return {batch:await start(payload,tabId)};
   if (action==='A1_AGENT_RESET') {
     if (busy) throw Error('Agent đang kết thúc thao tác. Chờ một chút rồi thử lại.');
@@ -293,6 +306,6 @@ async function reconcileSavedFile(payload:any){
   item.finalPath=saved.finalPath;item.downloadId=download.id;item.phase='saved';
   (item as any).reconciliation={kind:'user-confirmed-existing-file',sourceFilename:filename,bytes:saved.bytes,at:Date.now()};
   stopRequestedBatchId=undefined;batch.status='completed';batch.message='Hoàn tất · 1/1 video đã lưu · '+saved.finalPath;
-  await write(batch);await chrome.alarms.clear('FILE_AGENT_WATCH');return {batch};
+  await write(batch);await dequeue(batch,[item]);await chrome.alarms.clear('FILE_AGENT_WATCH');return {batch};
  }finally{busy=false;}
 }

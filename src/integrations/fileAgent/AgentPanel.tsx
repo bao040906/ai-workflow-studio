@@ -1,4 +1,4 @@
-import React, {useEffect,useState} from 'react';
+import React, {useEffect,useState,useRef} from 'react';
 import {requestAgent,requestAgentFolder} from './client';
 import {readFileProducts,type FileProduct} from './input';
 import type {FileAgentBatch} from './worker';
@@ -13,14 +13,15 @@ export function AgentPanel({bridgeToken}:{bridgeToken?:string}={}) {
   const [reconcilePath,setReconcilePath]=useState(''),[confirmReconcile,setConfirmReconcile]=useState(false);
   const [existingVideos,setExistingVideos]=useState<{token:string;title:string}[]>([]),[existingToken,setExistingToken]=useState('');
   const [confirmedNoActiveProviderJob,setConfirmedNoActiveProviderJob]=useState(false);
+  const queueId=useRef<string>();
   useEffect(()=>{
     let live=true;
     void requestAgent('A1_AGENT_STATE').then(r=>{if(!live)return;setBatch(r.batch);if(r.draft){const savedProducts=r.draft.products||[];setProducts(savedProducts);setSelectedUrls(new Set(savedProducts.map((p:FileProduct)=>p.productUrl)));setDirectory(r.draft.directory||'');setProvider(r.draft.provider==='muse'?'muse':'flow');}}).catch(e=>{if(live)setMessage(e.message);});
-    const timer=setInterval(()=>{void requestAgent('A1_AGENT_STATE').then(r=>{if(live){setBatch(r.batch);if(r.draft?.directory)setDirectory(r.draft.directory);}}).catch(()=>{});},5000);
+    const timer=setInterval(()=>{void requestAgent('A1_AGENT_STATE').then(r=>{if(live){setBatch(r.batch);if(r.draft?.directory)setDirectory(r.draft.directory);if(r.draft&&(!queueId.current||queueId.current===r.draft.queueId)){const rows:FileProduct[]=r.draft.products||[];setProducts(rows);setSelectedUrls(current=>new Set([...current].filter(url=>rows.some(p=>p.productUrl===url))));}}}).catch(()=>{});},2000);
     return ()=>{live=false;clearInterval(timer);};
   },[]);
   const act=async(fn:()=>Promise<void>)=>{setBusy(true);setMessage('');try{await fn();}catch(e:any){setMessage(e.message);}finally{setBusy(false);}};
-  const draft=async(next:FileProduct[],folder=directory,choice=provider)=>requestAgent('A1_AGENT_DRAFT',{products:next,directory:folder,provider:choice});
+  const draft=async(next:FileProduct[],folder=directory,choice=provider)=>{queueId.current='pending';try{const r=await requestAgent('A1_AGENT_DRAFT',{products:next,directory:folder,provider:choice});queueId.current=r.draft?.queueId;return r;}catch(e){queueId.current=undefined;throw e;}};
   const load=async(text:string)=>{
     setConfirmedNoActiveProviderJob(false);
     const result=await readFileProducts(text,setMessage,async link=>(await requestAgent('A1_AGENT_FETCH',{url:link})).text);

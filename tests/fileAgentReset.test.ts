@@ -26,3 +26,20 @@ it('rejects stale UI and running queues',async()=>{
 it('allows a pre-submission error to be cleared without provider confirmation',async()=>{
  const {data}=fixture('error','preparing');await agentAction('A1_AGENT_RESET',{batchId:'batch-old'});expect(data[key]).toBeUndefined();
 });
+it('dequeues stopped products but keeps other queued links',async()=>{
+ const {data,batch}=fixture('running','preparing');
+ Object.assign(batch,{queueId:'q1'});Object.assign(batch.items[0].product,{productUrl:'https://shop.test/a'});
+ data.aiws_file_agent_draft={queueId:'q1',products:[{productUrl:'https://shop.test/a'},{productUrl:'https://shop.test/b'}]};
+ await agentAction('A1_AGENT_STOP');
+ expect(data.aiws_file_agent_draft.products).toEqual([{productUrl:'https://shop.test/b'}]);expect(data[key].status).toBe('stopped');
+});
+it('treats identical links reimported from TXT as a new queue',async()=>{
+ const {data,batch}=fixture('running','preparing');Object.assign(batch,{queueId:'q1'});
+ Object.assign(batch.items[0].product,{productUrl:'https://shop.test/a'});
+ const products=[{productUrl:'https://shop.test/a'}];
+ const first=await agentAction('A1_AGENT_DRAFT',{products});
+ const second=await agentAction('A1_AGENT_DRAFT',{products});
+ expect(first.draft.queueId).not.toBe(second.draft.queueId);
+ await agentAction('A1_AGENT_STOP');
+ expect(data.aiws_file_agent_draft.products).toEqual(products);
+});
