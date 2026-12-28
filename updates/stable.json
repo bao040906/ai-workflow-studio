@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "app": "ai-workflow-studio",
-  "version": "1.6.155",
-  "notes": "Automatically dequeue saved or stopped products, including existing queues; identical links can be imported again",
+  "version": "1.6.156",
+  "notes": "Release completed and stopped file Agent product locks; recover old duplicate-run locks after confirmation without losing history",
   "files": [
     {
       "path": "bridge/aninail-shopify.mjs",
@@ -37,7 +37,7 @@
     {
       "path": "bridge/release-info.json",
       "bytes": 54,
-      "sha256": "8eddcd4aaf53ffd2ea40016130e0a96246ea30100a9e7566bf755464bf0f759d"
+      "sha256": "094f99ee764dc3ae82aff58bedebcb1154af412c53c1dd61c2f5cb4973d92ea0"
     },
     {
       "path": "bridge/shopify-catalog.mjs",
@@ -47,7 +47,7 @@
     {
       "path": "bridge/updater.mjs",
       "bytes": 11699,
-      "sha256": "c6ae939649de4c26440be5e01ec3a776f4e977ff60921f54dc8aee4621b21d65"
+      "sha256": "1da497a8f9aa12e5855eca651677158cf2d02d52e3bf3a713f3b448ab04b8ac8"
     },
     {
       "path": "bridge/video-editor.mjs",
@@ -55,9 +55,9 @@
       "sha256": "9067a5fa8b639b37d6004e2a6d24929afc2e2292185d7c4c8fca573ffc715e6b"
     },
     {
-      "path": "extension/assets/AgentPanel-BPJxAz5j.js",
-      "bytes": 23088,
-      "sha256": "8eaf5dacb14155c675c913a26beb826ca547630b2255ef9e920a2ddb86394e30"
+      "path": "extension/assets/AgentPanel-Bv6cgp_U.js",
+      "bytes": 23140,
+      "sha256": "0e9f6f8736e6ac524de2f707d184ae3291250e2a88731d6c0f42795f1dfcada1"
     },
     {
       "path": "extension/assets/AgentPanel-CH50k4u6.css",
@@ -110,19 +110,19 @@
       "sha256": "712d0266a3eebc051fc3958b89650f618f80992b5eb145c2a4e49f411e93152e"
     },
     {
-      "path": "extension/assets/settings-BPEy7NJ4.js",
+      "path": "extension/assets/settings-D6m2tD0_.js",
       "bytes": 669,
-      "sha256": "0d93cc51d3b29b84bb3d382c07ee080cf6d34e435ec212678d02a21bf3541d41"
+      "sha256": "65911bb3aaea7c40ffe6fb74bad1cd00f191f8b6650dd03a01b1026a558729cd"
     },
     {
-      "path": "extension/assets/SettingsTab-DOHbLGNj.js",
+      "path": "extension/assets/SettingsTab-DkfuauOw.js",
       "bytes": 16886,
-      "sha256": "75f4e6c41f14d59cc47af7d6f06ba68b4544fa0d471011114240b8fe81e9b240"
+      "sha256": "19af9dcb81e5a44289748ef2b7d4823998ed982ba55b6a0aca6b71d2aa01ad2e"
     },
     {
-      "path": "extension/assets/sidebar-KDK-DhXD.js",
+      "path": "extension/assets/sidebar-vvUYfIhe.js",
       "bytes": 45298,
-      "sha256": "2ef0b8b37528f9aa106e85844b2c8f15d27d126826b9af0433a73b54104c6c95"
+      "sha256": "3ea262894469bf8c13e151e1d670436c74e5b059fe23d651b046fc8a7e9020ca"
     },
     {
       "path": "extension/assets/studio-BKXeTkxw.js",
@@ -145,19 +145,19 @@
       "sha256": "e845dc6df188fa820ba7a301a3badee02474ec41cefb1a63243318fe598290dc"
     },
     {
-      "path": "extension/assets/workflow-CjkEfaCk.js",
-      "bytes": 243014,
-      "sha256": "3713a214f3d3f92b306baefe9ff7bde26ab14ddaef944ec8863e53eb79fcfaf5"
-    },
-    {
       "path": "extension/assets/workflow-CSWEzJoF.css",
       "bytes": 23099,
       "sha256": "05bc90c7e8c6a7344410ef8f8710d9a0aa5e8ffb72bcdb9d123f664b9ed9b5fb"
     },
     {
+      "path": "extension/assets/workflow-DpEPPdst.js",
+      "bytes": 243014,
+      "sha256": "4153e99ebbfd3d6759b1686e848da36588a2a50f7ff9a0691191220c3f719a6e"
+    },
+    {
       "path": "extension/background.js",
-      "bytes": 66868,
-      "sha256": "f060bb4b21301d6dc4b138d068f4da2e9e9a5f23908b7157c61c30c6ea677df9"
+      "bytes": 68041,
+      "sha256": "1804f757da21d2b7d703d95114aa08c856580e4a2df172f266a685f66559cfec"
     },
     {
       "path": "extension/canvas-bridge-content.js",
@@ -197,17 +197,17 @@
     {
       "path": "extension/manifest.json",
       "bytes": 2476,
-      "sha256": "73c8e9aa0fff49e521e24c79b0bfe02ee5a7e5aa8da8fc5f6d648c3174b5d7f5"
+      "sha256": "bd344ced29099987241c78a5fc893a22e653e2dca0d42ff4bc88aead3d8293e7"
     },
     {
       "path": "extension/settings.html",
       "bytes": 1103,
-      "sha256": "ed28cf971d038751dd8e362bb3540c632942d10945b271c9dd5c34232de90e5b"
+      "sha256": "242e0b952e293ea921f56d0aca77d04f781de34bc14f49ef1bc49a292ec4ac66"
     },
     {
       "path": "extension/sidebar.html",
       "bytes": 1390,
-      "sha256": "27e068fd8e684c50bd8264ae1be00a5d8c149712da97397df4b1f387a6a05316"
+      "sha256": "90847ba6516683f5c2100e6bd6a7f7993e19f1614b26075702e86dcf5cb4bfa3"
     },
     {
       "path": "extension/studio.html",
@@ -217,8 +217,8 @@
     {
       "path": "extension/workflow.html",
       "bytes": 1262,
-      "sha256": "893d1b703e3afbe5d06fdb475e49407178e8383682d22ce5b9b87a97116198de"
+      "sha256": "cc5b5ceafb7588b433793cbd0e7baf8a139d16aaed9cfa285ad290c8186a3ca6"
     }
   ],
-  "commit": "3a95fdc71425bd7ce8bb291172afba94a46932aa"
+  "commit": "01f130efa1db5683d168d640846392d8469bef67"
 }
