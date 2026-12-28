@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "app": "ai-workflow-studio",
-  "version": "1.6.158",
-  "notes": "Only wait after a new Muse message is accepted; exclude old test videos and release proven finished or unsent tasks",
+  "version": "1.6.159",
+  "notes": "Read Muse video source elements, scoped download links and lazy output previews while excluding previous test results",
   "files": [
     {
       "path": "bridge/aninail-shopify.mjs",
@@ -37,7 +37,7 @@
     {
       "path": "bridge/release-info.json",
       "bytes": 54,
-      "sha256": "8c3a7c5e233c935a742c7f67026b3e58d4e71365a416e53e890a118b218384a6"
+      "sha256": "e5fe9d9cb681321b20bbf86f3a6836b77f64c4e3022f5803c71c94c120435070"
     },
     {
       "path": "bridge/shopify-catalog.mjs",
@@ -47,7 +47,7 @@
     {
       "path": "bridge/updater.mjs",
       "bytes": 11699,
-      "sha256": "32c9a6cee5a53f18fdcb80cb0aefeab4a5905e0b279888bdb17c25850c909d6d"
+      "sha256": "1a4345f766e8627d3b84c0d1997199e6756fb46492131e80619e18ff8de93d0a"
     },
     {
       "path": "bridge/video-editor.mjs",
@@ -171,8 +171,8 @@
     },
     {
       "path": "extension/content.js",
-      "bytes": 113187,
-      "sha256": "5b2ddaca7515caa39246a4e3c6d88a0ab7770616673f71fb29db9b5432b255bd"
+      "bytes": 116224,
+      "sha256": "fadf41ce00f5613487cc6b5a46fee72df1a271cfd9d270b6a68a380dbb5f068d"
     },
     {
       "path": "extension/icons/icon-128.png",
@@ -197,7 +197,7 @@
     {
       "path": "extension/manifest.json",
       "bytes": 2476,
-      "sha256": "68fe65a1992d66d7c0bf94ea60054ade2897570e587cd334c5835c431471dbf6"
+      "sha256": "3a8ed1e3ca426be1fa0be9fd09b486b7a9996cf04393579dbf0d006b6830fcea"
     },
     {
       "path": "extension/settings.html",
@@ -220,5 +220,5 @@
       "sha256": "541fc789c151f06f26da23f81919c5d5bebb3b88ef8d3c5510a57134f394cc55"
     }
   ],
-  "commit": "b3add67283d18bc42c049e95b2ac44f5db859e02"
+  "commit": "aebb3833c17aec6cac34e55db8051d590a7ea770"
 }
