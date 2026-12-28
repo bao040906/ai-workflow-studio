@@ -1,7 +1,7 @@
 import {canonicalizeFlowMediaUrl} from '../providers/flow/mediaTransport';
 import { FlowV2Driver } from '../providers/flow/flowV2Driver';
 import {flowPromptMatches} from '../providers/flow/promptReadback';
-import {bindMuseThread,museActivity,museStopButton} from '../providers/museTracking';
+import {bindMuseThread,museActivity,museStopButton,museVideoUrls,museMessageAccepted} from '../providers/museTracking';
 /**
  * Content Script for Web Sessions (Google Flow, ChatGPT, Grok, Gemini, Muse)
  * Enhanced with pre-submit snapshotting, precise selector targeting, and error detection.
@@ -312,6 +312,14 @@ try{
 
 
 let activeMuseTask: { tabId: number; jobId: string; itemId: string; resultIdentifier: string; startTime: number } | null = null;
+function refreshMuseTask(){
+  if(!activeMuseTask||museStopButton())return;
+  const baseline=preSubmitSnapshots.get(activeMuseTask.resultIdentifier);
+  const tracked=requests.get(activeMuseTask.resultIdentifier);
+  // Clear only proven finished work. Keep its snapshot so the original caller
+  // can still collect the result even if another request starts afterwards.
+  if(baseline&&museVideoUrls().some(url=>!baseline.has(url)) || tracked&&museActivity(tracked.prompt).terminal)activeMuseTask=null;
+}
 // Concurrency lock: strictly 1 Flow task running per project/tab
 interface ActiveFlowTask {
   tabId: number;
@@ -815,6 +823,7 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
       return true;
     }
     case 'CHECK_MUSE_STATUS': {
+      refreshMuseTask();
       const onMuse = /(^|\.)muse\.ai$/i.test(location.hostname);
       const isThreadPage = onMuse && /^\/thread(?:\/|$)/i.test(location.pathname);
       const login = Array.from(document.querySelectorAll('input')).some(e => /email|phone|mobile/i.test([e.name, e.type, e.getAttribute('aria-label')].join(' '))) || /Đăng nhập hoặc tạo tài khoản|Log in or sign up/i.test(document.body.innerText);
@@ -834,6 +843,7 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
       return true;
     }
     case 'SUBMIT_MUSE_PROMPT': {
+      refreshMuseTask();
       if (!/(^|\.)muse\.ai$/i.test(location.hostname)) {
         sendResponse({ success: false, state: 'needs_user_action', errorCode: 'MUSE_PAGE_REQUIRED', error: 'Open https://muse.ai first.' });
         return true;
@@ -859,6 +869,7 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
       }
       const resultIdentifier = `muse_${payload.jobId}_${payload.itemId}_${Date.now()}`;
       const beforeMedia = new Set(Array.from(document.querySelectorAll('video, img')).map(el => (el as HTMLMediaElement).currentSrc || (el as HTMLImageElement).src).filter(Boolean));
+      museVideoUrls().forEach(url=>beforeMedia.add(url));
       preSubmitSnapshots.set(resultIdentifier, beforeMedia);
       requests.set(resultIdentifier, { prompt: payload.prompt || '', mediaType: payload.mediaType || 'Video', createdAt: Date.now(), baselineTiles: new Set(), baselineMedia: beforeMedia });
       const handle = { tabId: payload.tabId, jobId: payload.jobId, itemId: payload.itemId, resultIdentifier, duration:payload.duration };
@@ -911,17 +922,26 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
             throw Error('MUSE_SEND_BUTTON_UNAVAILABLE');
           }
           const originalThread = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
+          const readChat=()=>{const chat=document.querySelector('[role="log"], [aria-label="Tin nhắn chat"]')||document.querySelector('main')||document.body;return (chat as HTMLElement).innerText||chat.textContent||'';};
+          const beforeChat=readChat();
           submitted = true; // A Send click may have been accepted even if acknowledgement is lost.
           sendBtn.click();
           const accepted = () => {
             const thread = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
-            if (thread && thread !== 'new' && thread !== originalThread) return true;
-            const chat = document.querySelector('[role="log"], [aria-label="Tin nhắn chat"]');
-            return !!(chat && prompt.length > 0 && (chat as HTMLElement).innerText?.includes(prompt.slice(0, 120)));
+            const currentEditor=document.querySelector<HTMLElement>('textarea[aria-label*="Nhắn tin" i],textarea[placeholder*="Nhắn tin" i],textarea[aria-label*="Message" i],textarea[placeholder*="Message" i],[contenteditable="true"][role="textbox"],textarea');
+            const value=currentEditor instanceof HTMLTextAreaElement?currentEditor.value:currentEditor?.textContent||'';
+            return museMessageAccepted(beforeChat,readChat(),prompt,value,originalThread,thread);
           };
           if (!accepted()) {
             await new Promise<void>((resolve, reject) => {
-              const timeout = setTimeout(() => { clearInterval(interval); reject(Error('MUSE_SUBMIT_NOT_ACCEPTED')); }, 15_000);
+              const timeout = setTimeout(() => {
+                clearInterval(interval);
+                const thread=location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
+                // A visibly untouched draft and unchanged chat prove Send was
+                // not accepted. Release only that draft; never click Send again.
+                if(editor.isConnected && readEditor()===prompt && readChat()===beforeChat && thread===originalThread && !museStopButton())submitted=false;
+                reject(Error('MUSE_SUBMIT_NOT_ACCEPTED'));
+              }, 15_000);
               const interval = setInterval(() => {
                 if (accepted()) { clearTimeout(timeout); clearInterval(interval); resolve(); }
               }, 200);

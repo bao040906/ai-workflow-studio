@@ -739,6 +739,19 @@
 
   // src/providers/museTracking.ts
   var museStopButton = (root = document) => Array.from(root.querySelectorAll("button")).find((b) => !b.disabled && /stop task|stop generating|dừng nhiệm vụ|dừng tạo/i.test([b.getAttribute("aria-label"), b.title, b.textContent].join(" ")));
+  function museVideoUrls(root = document) {
+    return Array.from(root.querySelectorAll("video")).filter((v) => {
+      if (v.closest('[data-hatch-avatar-layer],header,nav,[class*="avatar" i],[class*="mascot" i]')) return false;
+      return !/avatar|mascot|loading|spinner/i.test([v.getAttribute("aria-label"), v.src].join(" "));
+    }).map((v) => v.currentSrc || v.src || v.querySelector("source")?.src || "").filter(Boolean);
+  }
+  function museMessageAccepted(before, after, prompt, editorValue, originalThread, currentThread) {
+    if (currentThread && currentThread !== "new" && currentThread !== originalThread) return true;
+    const norm = (s) => s.replace(/\s+/g, " ").trim();
+    const needle = norm(prompt), old = norm(before), next = norm(after);
+    const count = (s) => needle ? s.split(needle).length - 1 : 0;
+    return !!needle && !norm(editorValue) && next !== old && count(next) > count(old);
+  }
   function bindMuseThread(expected, current, prompt, body) {
     if (expected && expected !== "new") {
       if (current !== expected) throw Error("MUSE_THREAD_CHANGED");
@@ -1047,6 +1060,12 @@
   } catch {
   }
   var activeMuseTask = null;
+  function refreshMuseTask() {
+    if (!activeMuseTask || museStopButton()) return;
+    const baseline = preSubmitSnapshots.get(activeMuseTask.resultIdentifier);
+    const tracked = requests.get(activeMuseTask.resultIdentifier);
+    if (baseline && museVideoUrls().some((url) => !baseline.has(url)) || tracked && museActivity(tracked.prompt).terminal) activeMuseTask = null;
+  }
   var activeFlowTask = null;
   function handleContentMessage(message, sender, sendResponse) {
     const { action, payload } = message || {};
@@ -1522,6 +1541,7 @@
         return true;
       }
       case "CHECK_MUSE_STATUS": {
+        refreshMuseTask();
         const onMuse = /(^|\.)muse\.ai$/i.test(location.hostname);
         const isThreadPage = onMuse && /^\/thread(?:\/|$)/i.test(location.pathname);
         const login = Array.from(document.querySelectorAll("input")).some((e) => /email|phone|mobile/i.test([e.name, e.type, e.getAttribute("aria-label")].join(" "))) || /Đăng nhập hoặc tạo tài khoản|Log in or sign up/i.test(document.body.innerText);
@@ -1541,6 +1561,7 @@
         return true;
       }
       case "SUBMIT_MUSE_PROMPT": {
+        refreshMuseTask();
         if (!/(^|\.)muse\.ai$/i.test(location.hostname)) {
           sendResponse({ success: false, state: "needs_user_action", errorCode: "MUSE_PAGE_REQUIRED", error: "Open https://muse.ai first." });
           return true;
@@ -1566,6 +1587,7 @@
         }
         const resultIdentifier = `muse_${payload.jobId}_${payload.itemId}_${Date.now()}`;
         const beforeMedia = new Set(Array.from(document.querySelectorAll("video, img")).map((el) => el.currentSrc || el.src).filter(Boolean));
+        museVideoUrls().forEach((url) => beforeMedia.add(url));
         preSubmitSnapshots.set(resultIdentifier, beforeMedia);
         requests.set(resultIdentifier, { prompt: payload.prompt || "", mediaType: payload.mediaType || "Video", createdAt: Date.now(), baselineTiles: /* @__PURE__ */ new Set(), baselineMedia: beforeMedia });
         const handle = { tabId: payload.tabId, jobId: payload.jobId, itemId: payload.itemId, resultIdentifier, duration: payload.duration };
@@ -1615,18 +1637,25 @@
               throw Error("MUSE_SEND_BUTTON_UNAVAILABLE");
             }
             const originalThread = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
+            const readChat = () => {
+              const chat = document.querySelector('[role="log"], [aria-label="Tin nh\u1EAFn chat"]') || document.querySelector("main") || document.body;
+              return chat.innerText || chat.textContent || "";
+            };
+            const beforeChat = readChat();
             submitted = true;
             sendBtn.click();
             const accepted = () => {
               const thread = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
-              if (thread && thread !== "new" && thread !== originalThread) return true;
-              const chat = document.querySelector('[role="log"], [aria-label="Tin nh\u1EAFn chat"]');
-              return !!(chat && prompt.length > 0 && chat.innerText?.includes(prompt.slice(0, 120)));
+              const currentEditor = document.querySelector('textarea[aria-label*="Nh\u1EAFn tin" i],textarea[placeholder*="Nh\u1EAFn tin" i],textarea[aria-label*="Message" i],textarea[placeholder*="Message" i],[contenteditable="true"][role="textbox"],textarea');
+              const value = currentEditor instanceof HTMLTextAreaElement ? currentEditor.value : currentEditor?.textContent || "";
+              return museMessageAccepted(beforeChat, readChat(), prompt, value, originalThread, thread);
             };
             if (!accepted()) {
               await new Promise((resolve, reject) => {
                 const timeout = setTimeout(() => {
                   clearInterval(interval);
+                  const thread = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
+                  if (editor.isConnected && readEditor() === prompt && readChat() === beforeChat && thread === originalThread && !museStopButton()) submitted = false;
                   reject(Error("MUSE_SUBMIT_NOT_ACCEPTED"));
                 }, 15e3);
                 const interval = setInterval(() => {

@@ -1,6 +1,22 @@
 export const museStopButton = (root:ParentNode=document) => Array.from(root.querySelectorAll<HTMLButtonElement>('button')).find(b=>
   !b.disabled && /stop task|stop generating|dừng nhiệm vụ|dừng tạo/i.test([b.getAttribute('aria-label'),b.title,b.textContent].join(' ')));
 
+export function museVideoUrls(root:ParentNode=document):string[]{
+  return Array.from(root.querySelectorAll<HTMLVideoElement>('video')).filter(v=>{
+    if(v.closest('[data-hatch-avatar-layer],header,nav,[class*="avatar" i],[class*="mascot" i]'))return false;
+    return !/avatar|mascot|loading|spinner/i.test([v.getAttribute('aria-label'),v.src].join(' '));
+  }).map(v=>v.currentSrc||v.src||v.querySelector('source')?.src||'').filter(Boolean);
+}
+
+export function museMessageAccepted(before:string,after:string,prompt:string,editorValue:string,originalThread:string|undefined,currentThread:string|undefined):boolean {
+  if(currentThread&&currentThread!=='new'&&currentThread!==originalThread)return true;
+  const norm=(s:string)=>s.replace(/\s+/g,' ').trim();
+  // Repeated prompt text from an older test is never acknowledgement.
+  const needle=norm(prompt),old=norm(before),next=norm(after);
+  const count=(s:string)=>needle?s.split(needle).length-1:0;
+  return !!needle&&!norm(editorValue)&&next!==old&&count(next)>count(old);
+}
+
 /** Only bind /new to a real thread when this request's prompt is visible there. */
 export function bindMuseThread(expected:string|undefined,current:string|undefined,prompt:string,body:string):string|undefined {
   if(expected&&expected!=='new') {if(current!==expected)throw Error('MUSE_THREAD_CHANGED');return expected;}

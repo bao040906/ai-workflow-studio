@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import {afterEach,it,expect,vi} from 'vitest';
-import {bindMuseThread,museActivity} from '../src/providers/museTracking';
+import {bindMuseThread,museActivity,museMessageAccepted} from '../src/providers/museTracking';
 import {MuseAdapter} from '../src/providers/museAdapter';
 afterEach(()=>{document.body.innerHTML='';vi.unstubAllGlobals();});
 it('binds a new-thread placeholder once the matching prompt is visible',()=>{
@@ -35,9 +35,9 @@ it('never navigates away or submits another prompt while Muse reports an active 
 });
 it('follows new-to-real navigation and returns the new video without another Send',async()=>{
  vi.resetModules();window.location.href='https://muse.ai/thread/new';
- vi.stubGlobal('chrome',{runtime:{onMessage:{addListener:vi.fn()},sendMessage:vi.fn()}});
+ vi.stubGlobal('chrome',{runtime:{onMessage:{addListener:vi.fn(),removeListener:vi.fn()},sendMessage:vi.fn()}});
  document.body.innerHTML='<div role="log"></div><textarea aria-label="Message"></textarea><button aria-label="Send">Send</button>';
- let clicks=0;document.querySelector('button')!.onclick=()=>{clicks++;document.querySelector('[role="log"]')!.textContent='make this exact nail video';};
+ let clicks=0;document.querySelector('button')!.onclick=()=>{clicks++;document.querySelector('[role="log"]')!.textContent='make this exact nail video';document.querySelector('textarea')!.value='';};
  const {handleContentMessage}=await import('../src/content/index');
  const send=(action:string,payload:any)=>new Promise<any>(resolve=>handleContentMessage({action,payload},{},resolve));
  const submitted=await send('SUBMIT_MUSE_PROMPT',{tabId:1,jobId:'m1',itemId:'i1',prompt:'make this exact nail video',mediaType:'Video'});
@@ -49,6 +49,27 @@ it('follows new-to-real navigation and returns the new video without another Sen
  const running=await send('POLL_MUSE_RESULT',{handle});
  expect(running).toMatchObject({state:'running',executionHandle:{threadId:'real-123'}});
  document.body.insertAdjacentHTML('beforeend','<video src="https://cdn.test/new-video.mp4"></video>');
+ document.querySelector('[data-task-id]')!.remove();
+ const status=await send('CHECK_MUSE_STATUS',{});expect(status.busy).toBe(false);
  const completed=await send('POLL_MUSE_RESULT',{handle:running.executionHandle});
  expect(completed).toMatchObject({state:'completed',outputs:[{url:'https://cdn.test/new-video.mp4'}]});expect(clicks).toBe(1);
+});
+it('does not mistake a previous identical prompt or finished video for a new submission',()=>{
+ const old='make video Here is the old video';
+ expect(museMessageAccepted(old,old,'make video','','thread-1','thread-1')).toBe(false);
+ expect(museMessageAccepted(old,old+' still here','make video','make video','thread-1','thread-1')).toBe(false);
+ expect(museMessageAccepted(old,old+' make video','make video','','thread-1','thread-1')).toBe(true);
+});
+it('releases a definitely unsent draft instead of waiting on the old test response',async()=>{
+ vi.useFakeTimers();try{
+ vi.resetModules();window.location.href='https://muse.ai/thread/previous-test';
+ vi.stubGlobal('chrome',{runtime:{onMessage:{addListener:vi.fn(),removeListener:vi.fn()},sendMessage:vi.fn()}});
+ document.body.innerHTML='<div role="log">make video Here is the old video</div><video src="https://cdn.test/old.mp4"></video><textarea aria-label="Message"></textarea><button aria-label="Send">Send</button>';
+ const {handleContentMessage}=await import('../src/content/index');
+ const send=(action:string,payload:any)=>new Promise<any>(resolve=>handleContentMessage({action,payload},{},resolve));
+ const pending=send('SUBMIT_MUSE_PROMPT',{tabId:1,jobId:'unsent',itemId:'i',prompt:'make video',mediaType:'Video'});
+ await vi.advanceTimersByTimeAsync(16000);
+ expect(await pending).toMatchObject({success:false,state:'needs_user_action',errorCode:'MUSE_SUBMIT_NOT_ACCEPTED'});
+ expect((await send('CHECK_MUSE_STATUS',{})).busy).toBe(false);
+ }finally{vi.useRealTimers();}
 });
