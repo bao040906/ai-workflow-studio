@@ -107,7 +107,7 @@ async function dequeue(batch: FileAgentBatch, items: FileAgentItem[]) {
   const key='aiws_file_agent_draft';
   const draft=(await chrome.storage.local.get(key))[key];
   // A reimport is a new queue even when it contains identical product links.
-  if (!batch.queueId || draft?.queueId!==batch.queueId) return;
+  if (!draft || draft.queueId!==batch.queueId) return;
   const urls=new Set(items.map(item=>item.product.productUrl));
   await chrome.storage.local.set({[key]:{...draft,products:(draft.products||[]).filter((p:FileProduct)=>!urls.has(p.productUrl))}});
 }
