@@ -2,7 +2,7 @@
   "schema": 1,
   "app": "ai-workflow-studio",
   "version": "1.6.155",
-  "notes": "Automatically dequeue saved or stopped products and allow identical links in fresh TXT imports",
+  "notes": "Automatically dequeue saved or stopped products, including existing queues; identical links can be imported again",
   "files": [
     {
       "path": "bridge/aninail-shopify.mjs",
@@ -156,8 +156,8 @@
     },
     {
       "path": "extension/background.js",
-      "bytes": 66893,
-      "sha256": "d3b1bccae6bfc69291904323ee91d59bd2aef6eea940e183950524b7f242825f"
+      "bytes": 66868,
+      "sha256": "f060bb4b21301d6dc4b138d068f4da2e9e9a5f23908b7157c61c30c6ea677df9"
     },
     {
       "path": "extension/canvas-bridge-content.js",
@@ -220,5 +220,5 @@
       "sha256": "893d1b703e3afbe5d06fdb475e49407178e8383682d22ce5b9b87a97116198de"
     }
   ],
-  "commit": "4496107f3a838b9481b6908703878decb0154bf3"
+  "commit": "3a95fdc71425bd7ce8bb291172afba94a46932aa"
 }
