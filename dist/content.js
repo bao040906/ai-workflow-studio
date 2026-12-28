@@ -745,6 +745,40 @@
       return !/avatar|mascot|loading|spinner/i.test([v.getAttribute("aria-label"), v.src].join(" "));
     }).map((v) => v.currentSrc || v.src || v.querySelector("source")?.src || "").filter(Boolean);
   }
+  function musePromptBoundary(prompt) {
+    const tail = prompt.replace(/\s+/g, " ").trim().slice(-100);
+    if (!tail) return;
+    const root = document.querySelector('[role="log"],main') || document.body;
+    let match;
+    for (const el of Array.from(root.querySelectorAll("p,div,span,[data-message-id]"))) {
+      if (el.closest('form,textarea,nav,aside,header,[contenteditable="true"]')) continue;
+      if ((el.textContent || "").replace(/\s+/g, " ").includes(tail)) match = el;
+    }
+    return match;
+  }
+  function museOutputMedia(prompt, before, openPreview = false, beforeElements) {
+    const boundary = musePromptBoundary(prompt);
+    const afterPrompt = (el) => !!boundary && !!(boundary.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) && !el.contains(boundary);
+    const eligible = (el) => !el.closest('form,nav,aside,header,[data-hatch-avatar-layer],[class*="avatar" i],[class*="mascot" i]');
+    const urls = Array.from(document.querySelectorAll("video")).filter((v) => eligible(v) && !beforeElements?.has(v) && (!boundary || afterPrompt(v))).map((v) => v.currentSrc || v.src || v.querySelector("source")?.src || "").filter((url) => !!url && !before.has(url));
+    for (const link of Array.from(document.querySelectorAll("a[href]"))) {
+      if (eligible(link) && afterPrompt(link) && /^(https?:|blob:)/i.test(link.href) && (/\.(mp4|webm|mov)(?:[?#]|$)/i.test(link.href) || /^video\//i.test(link.type)) && !before.has(link.href)) urls.push(link.href);
+    }
+    if (urls.length || !openPreview || !boundary) return { urls: [...new Set(urls)], opened: false };
+    for (const image of Array.from(document.querySelectorAll("img"))) {
+      if (!eligible(image) || !afterPrompt(image) || before.has(image.currentSrc || image.src)) continue;
+      let card = image.parentElement;
+      for (let depth = 0; card && depth < 3; depth++, card = card.parentElement) {
+        if (card.contains(boundary) || card === document.body || card.querySelectorAll("img").length !== 1) break;
+        const label = [card.textContent, card.getAttribute("aria-label"), card.getAttribute("title")].join(" ");
+        if (!/\b\d{1,2}:\d{2}\b/.test(label)) continue;
+        const control = image.closest('button,[role="button"],a,[tabindex="0"]') || image;
+        control.click();
+        return { urls: [], opened: true };
+      }
+    }
+    return { urls: [], opened: false };
+  }
   function museMessageAccepted(before, after, prompt, editorValue, originalThread, currentThread) {
     if (currentThread && currentThread !== "new" && currentThread !== originalThread) return true;
     const norm = (s) => s.replace(/\s+/g, " ").trim();
@@ -1032,6 +1066,7 @@
   };
   var preSubmitSnapshots = /* @__PURE__ */ new Map();
   var requests = /* @__PURE__ */ new Map();
+  var museOpenedPreviews = /* @__PURE__ */ new Set();
   var completedResults = /* @__PURE__ */ new Map();
   var pendingVideoExports = /* @__PURE__ */ new Map();
   var checkpointKey = "aiws-flow-requests-v1";
@@ -1588,8 +1623,9 @@
         const resultIdentifier = `muse_${payload.jobId}_${payload.itemId}_${Date.now()}`;
         const beforeMedia = new Set(Array.from(document.querySelectorAll("video, img")).map((el) => el.currentSrc || el.src).filter(Boolean));
         museVideoUrls().forEach((url) => beforeMedia.add(url));
+        museOutputMedia(payload.prompt || "", /* @__PURE__ */ new Set()).urls.forEach((url) => beforeMedia.add(url));
         preSubmitSnapshots.set(resultIdentifier, beforeMedia);
-        requests.set(resultIdentifier, { prompt: payload.prompt || "", mediaType: payload.mediaType || "Video", createdAt: Date.now(), baselineTiles: /* @__PURE__ */ new Set(), baselineMedia: beforeMedia });
+        requests.set(resultIdentifier, { prompt: payload.prompt || "", mediaType: payload.mediaType || "Video", createdAt: Date.now(), baselineTiles: new Set(document.querySelectorAll("video")), baselineMedia: beforeMedia });
         const handle = { tabId: payload.tabId, jobId: payload.jobId, itemId: payload.itemId, resultIdentifier, duration: payload.duration };
         activeMuseTask = { ...handle, startTime: Date.now() };
         (async () => {
@@ -1728,7 +1764,10 @@
           if (requestedDurationSec >= 8 && Number.isFinite(v.duration) && v.duration > 0 && v.duration < requestedDurationSec * 0.6) return true;
           return false;
         };
-        const videos = Array.from(document.querySelectorAll("video")).filter((v) => !isUiOrAvatarVideo(v)).map((v) => v.currentSrc || v.src).filter((u) => u && !beforeMedia.has(u));
+        const directVideos = Array.from(document.querySelectorAll("video")).filter((v) => !isUiOrAvatarVideo(v) && !tracked?.baselineTiles.has(v)).map((v) => v.currentSrc || v.src || v.querySelector("source")?.src || "").filter((u) => u && !beforeMedia.has(u));
+        const media = museOutputMedia(tracked?.prompt || "", beforeMedia, directVideos.length === 0 && !museOpenedPreviews.has(resultIdentifier), tracked?.baselineTiles);
+        if (media.opened) museOpenedPreviews.add(resultIdentifier);
+        const videos = Array.from(/* @__PURE__ */ new Set([...directVideos, ...media.urls]));
         const images = Array.from(document.querySelectorAll("img")).map((i) => i.currentSrc || i.src).filter((u) => u && !beforeMedia.has(u) && !/avatar|icon|logo/i.test(u));
         const foundUrl = videos[0] || (tracked?.mediaType === "Image" ? images[0] : void 0);
         if (foundUrl) {
@@ -1784,7 +1823,7 @@
           sendResponse({ success: false, state: "needs_reconciliation", errorCode: "MUSE_SUBMISSION_NOT_OBSERVED", error: "No current task or new result observed. Inspect this Muse thread; no request was resent.", executionHandle: handle });
           return true;
         }
-        sendResponse({ success: true, state: "running", stage: activity.stage, executionHandle: handle });
+        sendResponse({ success: true, state: "running", stage: media.opened ? "opening_video_result" : activity.stage, executionHandle: handle });
         return true;
       }
       case "SUBMIT_CHATGPT_PROMPT":

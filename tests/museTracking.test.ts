@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import {afterEach,it,expect,vi} from 'vitest';
-import {bindMuseThread,museActivity,museMessageAccepted} from '../src/providers/museTracking';
+import {bindMuseThread,museActivity,museMessageAccepted,museOutputMedia} from '../src/providers/museTracking';
 import {MuseAdapter} from '../src/providers/museAdapter';
 afterEach(()=>{document.body.innerHTML='';vi.unstubAllGlobals();});
 it('binds a new-thread placeholder once the matching prompt is visible',()=>{
@@ -59,6 +59,23 @@ it('does not mistake a previous identical prompt or finished video for a new sub
  expect(museMessageAccepted(old,old,'make video','','thread-1','thread-1')).toBe(false);
  expect(museMessageAccepted(old,old+' still here','make video','make video','thread-1','thread-1')).toBe(false);
  expect(museMessageAccepted(old,old+' make video','make video','','thread-1','thread-1')).toBe(true);
+});
+it('reads nested source and download links after the current prompt, excluding old results',()=>{
+ document.body.innerHTML='<main><a href="https://cdn.test/old.mp4">Old video</a><p>make this exact nail video</p><video><source src="https://cdn.test/new.webm" type="video/webm"></video><a download href="https://cdn.test/result.mp4">Download</a></main>';
+ expect(museOutputMedia('make this exact nail video',new Set()).urls).toEqual(['https://cdn.test/new.webm','https://cdn.test/result.mp4']);
+});
+it('opens only the new duration preview and waits for its actual media source',()=>{
+ document.body.innerHTML='<main><button id="old"><img src="https://cdn.test/old.jpg"><span>0:10</span></button><p>make this exact nail video</p><button id="new"><img src="https://cdn.test/new.jpg"><span>0:10</span></button></main>';
+ const old=vi.fn(),current=vi.fn(()=>document.querySelector('main')!.insertAdjacentHTML('beforeend','<video><source src="https://cdn.test/final.mp4"></video>'));
+ document.querySelector<HTMLButtonElement>('#old')!.onclick=old;document.querySelector<HTMLButtonElement>('#new')!.onclick=current;
+ expect(museOutputMedia('make this exact nail video',new Set(),true)).toMatchObject({urls:[],opened:true});
+ expect(old).not.toHaveBeenCalled();expect(current).toHaveBeenCalledTimes(1);
+ expect(museOutputMedia('make this exact nail video',new Set()).urls).toEqual(['https://cdn.test/final.mp4']);
+});
+it('excludes pre-existing lazy players even when their source loads later',()=>{
+ document.body.innerHTML='<p>make this exact nail video</p><video id="old"></video><video src="https://cdn.test/avatar.mp4" class="avatar"></video>';
+ const old=document.querySelector('video')!;old.innerHTML='<source src="https://cdn.test/old-late.mp4">';
+ expect(museOutputMedia('make this exact nail video',new Set(),false,new Set([old])).urls).toEqual([]);
 });
 it('releases a definitely unsent draft instead of waiting on the old test response',async()=>{
  vi.useFakeTimers();try{

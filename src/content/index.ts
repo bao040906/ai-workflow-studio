@@ -1,7 +1,7 @@
 import {canonicalizeFlowMediaUrl} from '../providers/flow/mediaTransport';
 import { FlowV2Driver } from '../providers/flow/flowV2Driver';
 import {flowPromptMatches} from '../providers/flow/promptReadback';
-import {bindMuseThread,museActivity,museStopButton,museVideoUrls,museMessageAccepted} from '../providers/museTracking';
+import {bindMuseThread,museActivity,museStopButton,museVideoUrls,museMessageAccepted,museOutputMedia} from '../providers/museTracking';
 /**
  * Content Script for Web Sessions (Google Flow, ChatGPT, Grok, Gemini, Muse)
  * Enhanced with pre-submit snapshotting, precise selector targeting, and error detection.
@@ -285,6 +285,7 @@ export class GoogleFlowDOMDriver {
 const preSubmitSnapshots = new Map<string, Set<string>>();
 export interface FlowLiveRequest {prompt:string;mediaType:string;createdAt?:number;submittedAt?:number;baselineTiles:Set<Element>;baselineTileState?:Map<Element,string>;baselineMedia?:Set<string>;tile?:HTMLElement;submissionRetryCount?:number;unconfirmedIdlePolls?:number;expectedReferenceCount?:number;expectedFrames?:{first:boolean;last:boolean};inputsVerifiedAtSubmit?:boolean;repairedPrompt?:boolean;repairedAttachmentCount?:number;refMedia?:any[];frames?:any;submissionAck?:'new_tile'|'generate_disabled'|'prompt_consumed'|'unconfirmed';}
 const requests = new Map<string,FlowLiveRequest>();
+const museOpenedPreviews=new Set<string>();
 const completedResults = new Map<string,any>();
 const pendingVideoExports=new Map<string,Promise<any>>();
 // Keep request identity across extension reloads in this exact Flow document.
@@ -870,8 +871,9 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
       const resultIdentifier = `muse_${payload.jobId}_${payload.itemId}_${Date.now()}`;
       const beforeMedia = new Set(Array.from(document.querySelectorAll('video, img')).map(el => (el as HTMLMediaElement).currentSrc || (el as HTMLImageElement).src).filter(Boolean));
       museVideoUrls().forEach(url=>beforeMedia.add(url));
+      museOutputMedia(payload.prompt||'',new Set()).urls.forEach(url=>beforeMedia.add(url));
       preSubmitSnapshots.set(resultIdentifier, beforeMedia);
-      requests.set(resultIdentifier, { prompt: payload.prompt || '', mediaType: payload.mediaType || 'Video', createdAt: Date.now(), baselineTiles: new Set(), baselineMedia: beforeMedia });
+      requests.set(resultIdentifier, { prompt: payload.prompt || '', mediaType: payload.mediaType || 'Video', createdAt: Date.now(), baselineTiles: new Set(document.querySelectorAll('video')), baselineMedia: beforeMedia });
       const handle = { tabId: payload.tabId, jobId: payload.jobId, itemId: payload.itemId, resultIdentifier, duration:payload.duration };
       activeMuseTask = { ...handle, startTime: Date.now() };
 
@@ -1007,10 +1009,13 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
         if (requestedDurationSec >= 8 && Number.isFinite(v.duration) && v.duration > 0 && v.duration < requestedDurationSec * 0.6) return true;
         return false;
       };
-      const videos = Array.from(document.querySelectorAll<HTMLVideoElement>('video'))
-        .filter(v => !isUiOrAvatarVideo(v))
-        .map(v => v.currentSrc || v.src)
+      const directVideos = Array.from(document.querySelectorAll<HTMLVideoElement>('video'))
+        .filter(v => !isUiOrAvatarVideo(v)&&!tracked?.baselineTiles.has(v))
+        .map(v => v.currentSrc || v.src || v.querySelector('source')?.src || '')
         .filter(u => u && !beforeMedia.has(u));
+      const media=museOutputMedia(tracked?.prompt||'',beforeMedia,directVideos.length===0&&!museOpenedPreviews.has(resultIdentifier),tracked?.baselineTiles);
+      if(media.opened)museOpenedPreviews.add(resultIdentifier);
+      const videos=Array.from(new Set([...directVideos,...media.urls]));
       const images = Array.from(document.querySelectorAll<HTMLImageElement>('img')).map(i => i.currentSrc || i.src).filter(u => u && !beforeMedia.has(u) && !/avatar|icon|logo/i.test(u));
       const foundUrl = videos[0] || (tracked?.mediaType === 'Image' ? images[0] : undefined);
       if (foundUrl) {
@@ -1064,7 +1069,7 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
       if(elapsed>300_000&&!activity.running&&activity.stage==='submitted'){
         sendResponse({success:false,state:'needs_reconciliation',errorCode:'MUSE_SUBMISSION_NOT_OBSERVED',error:'No current task or new result observed. Inspect this Muse thread; no request was resent.',executionHandle:handle});return true;
       }
-      sendResponse({success:true,state:'running',stage:activity.stage,executionHandle:handle});
+      sendResponse({success:true,state:'running',stage:media.opened?'opening_video_result':activity.stage,executionHandle:handle});
       return true;
     }
     case 'SUBMIT_CHATGPT_PROMPT':

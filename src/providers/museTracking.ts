@@ -8,6 +8,44 @@ export function museVideoUrls(root:ParentNode=document):string[]{
   }).map(v=>v.currentSrc||v.src||v.querySelector('source')?.src||'').filter(Boolean);
 }
 
+function musePromptBoundary(prompt:string):Element|undefined {
+  const tail=prompt.replace(/\s+/g,' ').trim().slice(-100);
+  if(!tail)return;
+  const root=document.querySelector('[role="log"],main')||document.body;
+  let match:Element|undefined;
+  for(const el of Array.from(root.querySelectorAll('p,div,span,[data-message-id]'))){
+    if(el.closest('form,textarea,nav,aside,header,[contenteditable="true"]'))continue;
+    if((el.textContent||'').replace(/\s+/g,' ').includes(tail))match=el;
+  }
+  return match;
+}
+
+/** Read actual output sources; a poster image alone is never a video result. */
+export function museOutputMedia(prompt:string,before:ReadonlySet<string>,openPreview=false,beforeElements?:ReadonlySet<Element>):{urls:string[];opened:boolean} {
+  const boundary=musePromptBoundary(prompt);
+  const afterPrompt=(el:Element)=>!!boundary&&!!(boundary.compareDocumentPosition(el)&Node.DOCUMENT_POSITION_FOLLOWING)&&!el.contains(boundary);
+  const eligible=(el:Element)=>!el.closest('form,nav,aside,header,[data-hatch-avatar-layer],[class*="avatar" i],[class*="mascot" i]');
+  const urls=Array.from(document.querySelectorAll<HTMLVideoElement>('video')).filter(v=>eligible(v)&&!beforeElements?.has(v)&&(!boundary||afterPrompt(v))).map(v=>v.currentSrc||v.src||v.querySelector('source')?.src||'').filter(url=>!!url&&!before.has(url));
+  for(const link of Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href]'))){
+    if(eligible(link)&&afterPrompt(link)&&/^(https?:|blob:)/i.test(link.href)&&(/\.(mp4|webm|mov)(?:[?#]|$)/i.test(link.href)||/^video\//i.test(link.type))&&!before.has(link.href))urls.push(link.href);
+  }
+  if(urls.length||!openPreview||!boundary)return {urls:[...new Set(urls)],opened:false};
+  // Some Muse replies mount the player only after clicking the duration card.
+  // Touch only a new image after this prompt with an adjacent video duration.
+  for(const image of Array.from(document.querySelectorAll<HTMLImageElement>('img'))){
+    if(!eligible(image)||!afterPrompt(image)||before.has(image.currentSrc||image.src))continue;
+    let card:HTMLElement|null=image.parentElement;
+    for(let depth=0;card&&depth<3;depth++,card=card.parentElement){
+      if(card.contains(boundary)||card===document.body||card.querySelectorAll('img').length!==1)break;
+      const label=[card.textContent,card.getAttribute('aria-label'),card.getAttribute('title')].join(' ');
+      if(!/\b\d{1,2}:\d{2}\b/.test(label))continue;
+      const control=image.closest<HTMLElement>('button,[role="button"],a,[tabindex="0"]')||image;
+      control.click();return {urls:[],opened:true};
+    }
+  }
+  return {urls:[],opened:false};
+}
+
 export function museMessageAccepted(before:string,after:string,prompt:string,editorValue:string,originalThread:string|undefined,currentThread:string|undefined):boolean {
   if(currentThread&&currentThread!=='new'&&currentThread!==originalThread)return true;
   const norm=(s:string)=>s.replace(/\s+/g,' ').trim();
