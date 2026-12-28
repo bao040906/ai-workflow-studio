@@ -231,6 +231,23 @@ export async function agentAction(action: string, payload: any = {}, tabId?: num
   if (action==='A1_AGENT_STATE') return {batch:await readFileBatch(),draft:(await chrome.storage.local.get('aiws_file_agent_draft')).aiws_file_agent_draft};
   if (action==='A1_AGENT_DRAFT') {await chrome.storage.local.set({aiws_file_agent_draft:payload});return {};}
   if (action==='A1_AGENT_START') return {batch:await start(payload,tabId)};
+  if (action==='A1_AGENT_RESET') {
+    if (busy) throw Error('Agent đang kết thúc thao tác. Chờ một chút rồi thử lại.');
+    busy=true;
+    try {
+    await writeTail;
+    const batch=await readFileBatch();
+    if (!batch) return {batch:undefined};
+    if (batch.id!==payload.batchId) throw Error('Lô đã thay đổi. Tải lại trạng thái trước khi kết thúc hàng đợi.');
+    if (batch.status==='running') throw Error('Dừng Agent trước khi kết thúc hàng đợi.');
+    if (batch.items.some(item=>UNCERTAIN_PHASES.includes(item.phase)) && payload.confirmNoActiveProviderJob!==true) throw Error('Kiểm tra job Flow/Muse cũ và xác nhận trước khi tạo hàng đợi mới.');
+    await chrome.storage.local.set({['aiws_file_agent_history_'+batch.id]:{...batch,archivedAt:Date.now()}});
+    await chrome.alarms.clear('FILE_AGENT_WATCH');
+    await chrome.storage.local.remove(KEY);
+    stopRequestedBatchId=undefined;
+    return {batch:undefined};
+    } finally {busy=false;}
+  }
   if (action==='A1_AGENT_STOP') return stopFileAgent();
   if (action==='A1_AGENT_RESUME' || action==='A1_AGENT_PAUSE') {
     const batch=await readFileBatch();if(!batch)throw Error('Chưa có lô sản phẩm.');
