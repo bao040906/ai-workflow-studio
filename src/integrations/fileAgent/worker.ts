@@ -1,5 +1,5 @@
 import {listExistingVideos,saveExistingVideo} from './existingVideo';
-import {makeIdempotencyKey,normalizeSku} from '../../pipeline/schema';
+import {makeIdempotencyKey,makeProductKey,normalizeSku} from '../../pipeline/schema';
 import { getSettings } from '../../storage/chromeStorage';
 import { pipelineRunStore } from '../../pipeline/pipelineRunStore';
 import { decideA2Run, addLogoAndFinalize } from '../../pipeline/a2Agent';
@@ -13,13 +13,29 @@ const UNCERTAIN_PHASES: Phase[] = ['submitting','running','download_starting','d
 export interface FileAgentItem { product: SelectedCatalogProduct; phase: Phase; filename: string; downloadId?: number; finalPath?: string }
 export interface FileAgentBatch {
   queueId?: string;
+  blockedJobId?: string;
   id: string; tabId: number; workflowId: string; provider: 'flow'|'muse'; directory: string;
   items: FileAgentItem[]; status: 'running'|'paused'|'stopped'|'error'|'completed'; message: string; updatedAt: number;
 }
 let busy = false;
 let stopRequestedBatchId: string | undefined;
 let writeTail: Promise<void> = Promise.resolve();
-export const readFileBatch = async (): Promise<FileAgentBatch | undefined> => (await chrome.storage.local.get(KEY))[KEY];
+export const readFileBatch = async (): Promise<FileAgentBatch | undefined> => {
+  const batch:FileAgentBatch|undefined=(await chrome.storage.local.get(KEY))[KEY];
+  // Recover the exact lock recorded by older versions' duplicate-run errors.
+  if(batch&&!batch.blockedJobId)batch.blockedJobId=batch.message?.match(/\((pjob_file_[A-Za-z0-9_-]+)\)/)?.[1];
+  return batch;
+};
+
+async function closeBatchRuns(batch:FileAgentBatch,confirmed=false) {
+  for(const item of batch.items) {
+    if(confirmed || ['pending','preparing','saved'].includes(item.phase)) await pipelineRunStore.closeFileAgentRun(item.product.jobId);
+  }
+  if(confirmed&&batch.blockedJobId){
+    const run=await pipelineRunStore.getByJobId(batch.blockedJobId);
+    if(run&&batch.items.some(i=>makeProductKey(i.product.source,i.product.sku)===run.productKey))await pipelineRunStore.closeFileAgentRun(run.jobId);
+  }
+}
 async function write(batch: FileAgentBatch) {
   const operation=writeTail.then(async()=>{
     const current=await readFileBatch();
@@ -75,8 +91,8 @@ async function start(payload: any, tabId?: number) {
   if (busy) throw Error('Agent đang kết thúc thao tác hiện tại. Chờ trạng thái dừng cập nhật rồi thử lại.');
   if (old && ['running','paused'].includes(old.status)) throw Error('Lô trước vẫn đang chạy hoặc tạm dừng. Hãy dừng lô cũ trước khi tạo lô mới.');
   const uncertainItem=old?.items.find(item=>UNCERTAIN_PHASES.includes(item.phase));
-  if (uncertainItem && payload.confirmNoActiveProviderJob!==true) {
-    const index=old!.items.indexOf(uncertainItem)+1;
+  if ((uncertainItem || old?.blockedJobId) && payload.confirmNoActiveProviderJob!==true) {
+    const index=uncertainItem?old!.items.indexOf(uncertainItem)+1:1;
     throw Error(`Lô cũ còn dòng ${index} có thể đã gửi job tới ${old!.provider==='flow'?'Flow':'Muse'}. Kiểm tra trang đó trước khi xác nhận chạy lại.`);
   }
   const products = payload.products as FileProduct[];
@@ -98,6 +114,7 @@ async function start(payload: any, tabId?: number) {
   });
   const batch: FileAgentBatch = {id,tabId:canvasId,workflowId:template.workflowId,provider:payload.provider,directory,items,status:'running',message:'Đang chuẩn bị sản phẩm đầu tiên…',updatedAt:Date.now()};
   batch.queueId=(await chrome.storage.local.get('aiws_file_agent_draft')).aiws_file_agent_draft?.queueId;
+  if(old)await closeBatchRuns(old,payload.confirmNoActiveProviderJob===true);
   stopRequestedBatchId=undefined;
   await write(batch); await chrome.alarms.create('FILE_AGENT_WATCH',{periodInMinutes:1});
   void tickFileAgent(); return batch;
@@ -194,6 +211,7 @@ export async function tickFileAgent() {
       const saved = await bridge('save-video',{directory:batch.directory,sourcePath:download.filename,filename:item.filename});
       item.finalPath=saved.finalPath;item.phase='saved';if(batch.items.every(i=>i.phase==='saved')){batch.status='completed';await chrome.alarms.clear('FILE_AGENT_WATCH');}batch.message=`Đã lưu ${index}/${batch.items.length} video · ${saved.finalPath}`;await write(batch);
       await dequeue(batch,[item]);
+      await pipelineRunStore.closeFileAgentRun(item.product.jobId);
       await syncCanvasProductRuns(batch.tabId).catch(()=>{});
       // Trigger the next product immediately while the worker is alive; alarm recovers after suspension.
       if (!(await stopRequested(batch.id))) setTimeout(()=>void tickFileAgent(),1000);
@@ -218,6 +236,7 @@ async function stopFileAgent(): Promise<{batch:FileAgentBatch}> {
   await write(batch);
   await chrome.alarms.clear('FILE_AGENT_WATCH');
   await dequeue(batch,batch.items);
+  await closeBatchRuns(batch);
   for (const item of batch.items) if (item.phase==='downloading' && item.downloadId) await cancelAgentDownload(item.downloadId);
   return {batch};
 }
@@ -253,7 +272,8 @@ export async function agentAction(action: string, payload: any = {}, tabId?: num
     if (!batch) return {batch:undefined};
     if (batch.id!==payload.batchId) throw Error('Lô đã thay đổi. Tải lại trạng thái trước khi kết thúc hàng đợi.');
     if (batch.status==='running') throw Error('Dừng Agent trước khi kết thúc hàng đợi.');
-    if (batch.items.some(item=>UNCERTAIN_PHASES.includes(item.phase)) && payload.confirmNoActiveProviderJob!==true) throw Error('Kiểm tra job Flow/Muse cũ và xác nhận trước khi tạo hàng đợi mới.');
+    if ((batch.blockedJobId || batch.items.some(item=>UNCERTAIN_PHASES.includes(item.phase))) && payload.confirmNoActiveProviderJob!==true) throw Error('Kiểm tra job Flow/Muse cũ và xác nhận trước khi tạo hàng đợi mới.');
+    await closeBatchRuns(batch,payload.confirmNoActiveProviderJob===true);
     await chrome.storage.local.set({['aiws_file_agent_history_'+batch.id]:{...batch,archivedAt:Date.now()}});
     await chrome.alarms.clear('FILE_AGENT_WATCH');
     await chrome.storage.local.remove(KEY);
@@ -306,6 +326,6 @@ async function reconcileSavedFile(payload:any){
   item.finalPath=saved.finalPath;item.downloadId=download.id;item.phase='saved';
   (item as any).reconciliation={kind:'user-confirmed-existing-file',sourceFilename:filename,bytes:saved.bytes,at:Date.now()};
   stopRequestedBatchId=undefined;batch.status='completed';batch.message='Hoàn tất · 1/1 video đã lưu · '+saved.finalPath;
-  await write(batch);await dequeue(batch,[item]);await chrome.alarms.clear('FILE_AGENT_WATCH');return {batch};
+  await write(batch);await dequeue(batch,[item]);await pipelineRunStore.closeFileAgentRun(item.product.jobId);await chrome.alarms.clear('FILE_AGENT_WATCH');return {batch};
  }finally{busy=false;}
 }

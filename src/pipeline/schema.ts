@@ -58,6 +58,7 @@ export interface PipelineRun {
   productKey: string;
   /** Present until FINAL; unique index acts as a durable active-product lock. */
   activeProductKey?: string;
+  fileAgentClosedAt?: number;
   batchId: string;
   jobId: string;
   idempotencyKey: string;

@@ -89,6 +89,16 @@ export class PipelineRunStore {
     return this.database.pipeline_runs.where('jobId').equals(jobId).first();
   }
 
+  /** Release only the file Agent's lock, retaining media, state and history. */
+  async closeFileAgentRun(jobId: string): Promise<void> {
+    await this.database.transaction('rw', this.database.pipeline_runs, async()=>{
+      const run=await this.getByJobId(jobId);
+      if (!run) return;
+      if (!run.jobId.startsWith('pjob_file_') || run.promptVersion!=='file-agent-v1') throw Error('FILE_AGENT_RUN_SCOPE_MISMATCH');
+      await this.database.pipeline_runs.put({...run,activeProductKey:undefined,fileAgentClosedAt:Date.now(),updatedAt:Date.now()});
+    });
+  }
+
   async list(options: { states?: readonly PipelineState[]; limit?: number } = {}): Promise<PipelineRun[]> {
     const limit = Math.max(1, Math.min(500, Math.trunc(options.limit || 100)));
     const rows = await this.database.pipeline_runs.orderBy('updatedAt').reverse().toArray();
@@ -111,7 +121,7 @@ export class PipelineRunStore {
         resumeState: nextState === 'FINAL' || (run.state === 'RETRYABLE_ERROR' && nextState === run.resumeState)
           ? undefined : run.resumeState,
         lastError: nextState === 'RETRYABLE_ERROR' || nextState === 'RECONCILIATION_REQUIRED' ? run.lastError : undefined,
-        activeProductKey: nextState === 'FINAL' || nextState === 'REJECTED' ? undefined : run.activeProductKey || run.productKey,
+        activeProductKey: run.fileAgentClosedAt || nextState === 'FINAL' || nextState === 'REJECTED' ? undefined : run.activeProductKey || run.productKey,
         updatedAt: now, completedAt: nextState === 'FINAL' || nextState === 'REJECTED' ? now : undefined,
       };
       await this.database.pipeline_runs.put(updated);
@@ -128,7 +138,7 @@ export class PipelineRunStore {
       const now = Date.now();
       const updated: PipelineRun = {
         ...run, resumeState: run.state, state: 'RETRYABLE_ERROR',
-        lastError: { ...error, occurredAt: now }, activeProductKey: run.productKey, updatedAt: now,
+        lastError: { ...error, occurredAt: now }, activeProductKey: run.fileAgentClosedAt ? undefined : run.productKey, updatedAt: now,
       };
       await this.database.pipeline_runs.put(updated);
       return updated;
@@ -152,7 +162,7 @@ export class PipelineRunStore {
         ...run,
         state: 'RECONCILIATION_REQUIRED',
         lastError: { ...error, retryable: false, occurredAt: now },
-        activeProductKey: run.productKey,
+        activeProductKey: run.fileAgentClosedAt ? undefined : run.productKey,
         updatedAt: now,
       };
       await this.database.pipeline_runs.put(updated);
