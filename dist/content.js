@@ -737,6 +737,33 @@
     return expected.trim().length > 0 && normalizeFlowPrompt(actual) === normalizeFlowPrompt(expected);
   }
 
+  // src/providers/museTracking.ts
+  var museStopButton = (root = document) => Array.from(root.querySelectorAll("button")).find((b) => !b.disabled && /stop task|stop generating|dừng nhiệm vụ|dừng tạo/i.test([b.getAttribute("aria-label"), b.title, b.textContent].join(" ")));
+  function bindMuseThread(expected, current, prompt, body) {
+    if (expected && expected !== "new") {
+      if (current !== expected) throw Error("MUSE_THREAD_CHANGED");
+      return expected;
+    }
+    if (!current || current === "new") return void 0;
+    const normalize = (s) => s.replace(/\s+/g, " ").trim();
+    const prefix = normalize(prompt).slice(0, 120);
+    if (!prefix || !normalize(body).includes(prefix)) throw Error("MUSE_THREAD_UNVERIFIED");
+    return current;
+  }
+  function museActivity(prompt, root = document) {
+    const stop = museStopButton(root);
+    const row = stop?.closest('[data-task-id],[role="listitem"],.group\\/stacked-row') || stop?.parentElement?.parentElement?.parentElement;
+    const taskText = row?.innerText || row?.textContent || "";
+    const log = root.querySelector('[role="log"], [aria-label="Tin nh\u1EAFn chat"]');
+    const all = (log?.innerText || log?.textContent || root.body?.innerText || root.body?.textContent || "").replace(/\s+/g, " ");
+    const prefix = prompt.replace(/\s+/g, " ").trim().slice(0, 120), at = prefix ? all.lastIndexOf(prefix) : -1;
+    const reply = at >= 0 ? all.slice(at + prefix.length + Math.max(0, prompt.replace(/\s+/g, " ").trim().length - prefix.length)) : "";
+    const status = stop ? taskText : reply;
+    const terminal = !stop && /task (?:was )?(?:cancelled|canceled)|generation (?:was )?(?:cancelled|canceled)|đã hủy (?:nhiệm vụ|tạo video)/i.test(status) ? "cancelled" : !stop && /generation failed|task failed|tạo video thất bại/i.test(status) ? "failed" : void 0;
+    const stage = /rendering|stitching|composit|đang ghép|đang kết xuất/i.test(status) ? "stitching" : /placing|đặt.*(?:đá|ngọc|hạt)/i.test(status) ? "placing_details" : /checking|verifying|analy[sz]ing|kiểm tra|phân tích/i.test(status) ? "checking_frames" : /creating|generating|đang tạo/i.test(status) ? "generating" : /delivered|here.s.*video|đã tạo|đã giao/i.test(status) ? "delivered" : stop ? "working" : "submitted";
+    return { running: !!stop, stage, terminal };
+  }
+
   // src/content/index.ts
   var currentHostname = typeof window !== "undefined" ? window.location?.hostname || "" : "localhost";
   console.log("[AI Workflow Studio] Content script initialized on:", currentHostname);
@@ -1508,7 +1535,8 @@
         } else if (!editor) {
           sendResponse({ ready: false, authenticated: true, errorCode: "COMPOSER_NOT_READY", details: "Muse composer is not ready on this page." });
         } else {
-          sendResponse({ ready: true, authenticated: true, details: "Muse thread composer ready" });
+          const busy = !!activeMuseTask || !!museStopButton();
+          sendResponse({ ready: true, authenticated: true, busy, executionHandle: activeMuseTask || void 0, details: busy ? "Muse \u0111ang x\u1EED l\xFD nhi\u1EC7m v\u1EE5 trong thread n\xE0y." : "Muse thread composer ready" });
         }
         return true;
       }
@@ -1540,7 +1568,7 @@
         const beforeMedia = new Set(Array.from(document.querySelectorAll("video, img")).map((el) => el.currentSrc || el.src).filter(Boolean));
         preSubmitSnapshots.set(resultIdentifier, beforeMedia);
         requests.set(resultIdentifier, { prompt: payload.prompt || "", mediaType: payload.mediaType || "Video", createdAt: Date.now(), baselineTiles: /* @__PURE__ */ new Set(), baselineMedia: beforeMedia });
-        const handle = { tabId: payload.tabId, jobId: payload.jobId, itemId: payload.itemId, resultIdentifier };
+        const handle = { tabId: payload.tabId, jobId: payload.jobId, itemId: payload.itemId, resultIdentifier, duration: payload.duration };
         activeMuseTask = { ...handle, startTime: Date.now() };
         (async () => {
           let submitted = false;
@@ -1587,6 +1615,7 @@
               throw Error("MUSE_SEND_BUTTON_UNAVAILABLE");
             }
             const originalThread = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
+            submitted = true;
             sendBtn.click();
             const accepted = () => {
               const thread = location.pathname.match(/^\/thread\/([^/]+)/)?.[1];
@@ -1637,12 +1666,20 @@
         const handle = payload?.handle || payload;
         const resultIdentifier = handle?.resultIdentifier;
         const currentThreadMatch = location.pathname.match(/\/thread\/([a-zA-Z0-9_-]+)/);
-        if (handle?.threadId && currentThreadMatch && currentThreadMatch[1] !== "new" && currentThreadMatch[1] !== handle.threadId) {
+        const museTracked = requests.get(resultIdentifier);
+        try {
+          const threadId = bindMuseThread(handle?.threadId, currentThreadMatch?.[1], museTracked?.prompt || "", document.body.innerText || document.body.textContent || "");
+          if (threadId) handle.threadId = threadId;
+        } catch (error) {
+          if (error.message === "MUSE_THREAD_UNVERIFIED" && activeMuseTask && activeMuseTask.resultIdentifier === resultIdentifier && Date.now() - activeMuseTask.startTime < 3e4) {
+            sendResponse({ success: true, state: "running", stage: "awaiting_thread_confirmation", executionHandle: handle });
+            return true;
+          }
           sendResponse({
             success: false,
             state: "needs_reconciliation",
-            errorCode: "MUSE_THREAD_CHANGED",
-            error: `Muse tab navigated to thread '${currentThreadMatch[1]}' (expected '${handle.threadId}').`,
+            errorCode: error.message,
+            error: `Muse tab navigated to thread '${currentThreadMatch?.[1]}' (expected '${handle.threadId}').`,
             executionHandle: handle
           });
           return true;
@@ -1708,22 +1745,17 @@
           return true;
         }
         const elapsed = tracked?.createdAt ? Date.now() - tracked.createdAt : 0;
-        const logRoot = document.querySelector('[role="log"]') || document.body;
-        const logText = (logRoot?.innerText || logRoot.textContent || "") + "\n" + (document.body?.innerText || "");
-        const stopTaskButton = Array.from(document.querySelectorAll("button")).find((button) => /stop task|dừng nhiệm vụ/i.test(button.getAttribute("aria-label") || ""));
-        const activeTaskRow = stopTaskButton?.parentElement?.parentElement?.parentElement;
-        const activeTaskButton = activeTaskRow?.querySelector('button[type="button"]');
-        const activeTaskLines = (activeTaskButton?.innerText || "").split("\n").map((s) => s.trim()).filter(Boolean);
-        const activeTaskText = activeTaskLines.slice(1, -1).join(" ");
-        const statusText = activeTaskText || logText;
-        const museStage = /delivered\b.*video|đã giao.*video/i.test(statusText) ? "delivered" : /stitching|rendering.*video|đang ghép|đang kết xuất|building.*composite|compositing/i.test(statusText) ? "stitching" : /placing.*(?:crystal|pearl|bead|charm)|đặt.*(?:đá|ngọc|hạt)/i.test(statusText) ? "placing_details" : /checking|verifying|counting|analyzing|analysing|census|kiểm tra|đếm|phân tích/i.test(statusText) ? "checking_frames" : /building matched start|creating bare.nail starting frame|building.*anchor|mid.stage anchor|tạo.*(?:frame|khung)|chuẩn bị.*(?:frame|khung)/i.test(statusText) ? "preparing_frames" : /creating clip 2|clip 2|tạo clip 2/i.test(statusText) ? "generating_clip_2" : /creating clip 1|clip 1|tạo clip 1/i.test(statusText) ? "generating_clip_1" : /creating|generating|rendering|đang tạo|đang kết xuất/i.test(statusText) ? "generating" : activeTaskText ? "working" : "submitted";
-        if (elapsed > 3e5 && museStage === "submitted") {
-          sendResponse({ success: false, state: "needs_reconciliation", errorCode: "MUSE_SUBMISSION_NOT_OBSERVED", error: "Muse may still be running \u2014 no new media observed after 300s.", executionHandle: handle });
+        const activity = museActivity(tracked?.prompt || "");
+        if (activity.terminal) {
+          if (activeMuseTask?.resultIdentifier === resultIdentifier) activeMuseTask = null;
+          sendResponse({ success: false, state: "failed", errorCode: activity.terminal === "cancelled" ? "MUSE_TASK_CANCELLED" : "MUSE_TASK_FAILED", stage: activity.terminal, error: "Muse " + activity.terminal + " the current task.", executionHandle: handle });
           return true;
         }
-        const threadMatch = location.pathname.match(/\/thread\/([a-zA-Z0-9_-]+)/);
-        const nextHandle = threadMatch ? { ...handle, threadId: threadMatch[1] } : handle;
-        sendResponse({ success: true, state: "running", stage: museStage, executionHandle: nextHandle });
+        if (elapsed > 3e5 && !activity.running && activity.stage === "submitted") {
+          sendResponse({ success: false, state: "needs_reconciliation", errorCode: "MUSE_SUBMISSION_NOT_OBSERVED", error: "No current task or new result observed. Inspect this Muse thread; no request was resent.", executionHandle: handle });
+          return true;
+        }
+        sendResponse({ success: true, state: "running", stage: activity.stage, executionHandle: handle });
         return true;
       }
       case "SUBMIT_CHATGPT_PROMPT":

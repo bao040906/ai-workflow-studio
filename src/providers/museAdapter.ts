@@ -57,7 +57,7 @@ export class MuseAdapter extends BaseAdapter {
     });
   }
 
-  async getStatus(target?: { tabId?: number }): Promise<{ ready: boolean; authenticated: boolean; tabId?: number; details?: string; errorCode?: string }> {
+  async getStatus(target?: { tabId?: number }): Promise<{ ready: boolean; authenticated: boolean; tabId?: number; details?: string; errorCode?: string;busy?:boolean;executionHandle?:any }> {
     if (this.isHostedCanvas() || typeof chrome === 'undefined' || !chrome.tabs?.query) {
       try {
         return await this.webBridge('MUSE_WEB_STATUS', target);
@@ -85,7 +85,7 @@ export class MuseAdapter extends BaseAdapter {
             probe = await chrome.tabs.sendMessage(tab.id, { action: 'CHECK_MUSE_STATUS' });
           }
           if (probe?.ready && probe?.authenticated) {
-            return { ready: true, authenticated: true, tabId: tab.id, details: probe.details || 'Muse thread composer ready' };
+            return { ready: true, authenticated: true, tabId: tab.id,busy:!!probe.busy,executionHandle:probe.executionHandle, details: probe.details || 'Muse thread composer ready' };
           }
           if (probe) {
             fallback ??= { ready: false, authenticated: !!probe.authenticated, tabId: tab.id, errorCode: probe.errorCode || 'COMPOSER_NOT_READY', details: probe.details || 'Muse is not ready on this tab.' };
@@ -128,6 +128,7 @@ export class MuseAdapter extends BaseAdapter {
     }
 
     const tabId = status.tabId;
+    if(status.busy)return {success:false,state:'needs_reconciliation',errorCode:'MUSE_PROJECT_BUSY',stage:'status',error:'Muse đang xử lý nhiệm vụ. Đợi hoặc đối soát lượt hiện tại trước khi chạy lượt mới.',executionHandle:status.executionHandle};
     if (typeof chrome.tabs?.update === 'function') {
       try {
         await chrome.tabs.update(tabId, { active: true });
@@ -333,16 +334,16 @@ export class MuseAdapter extends BaseAdapter {
         payload: { handle },
       });
       if (pollRes?.success && pollRes?.state === 'completed' && pollRes.outputs?.length > 0) {
-        return { success: true, state: 'completed', outputs: pollRes.outputs, executionHandle: handle };
+        return { success: true, state: 'completed', outputs: pollRes.outputs, executionHandle: pollRes.executionHandle || handle };
       }
       if (pollRes?.state === 'needs_reconciliation' || pollRes?.state === 'failed' || pollRes?.state === 'needs_user_action') {
         return {
           success: false,
           state: pollRes.state,
           errorCode: pollRes.errorCode || 'MUSE_GENERATION_FAILED',
-          stage: 'submit',
+          stage: pollRes.stage || 'poll',
           error: pollRes.error,
-          executionHandle: handle,
+          executionHandle: pollRes.executionHandle || handle,
         };
       }
       return {
