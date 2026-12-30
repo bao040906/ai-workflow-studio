@@ -190,7 +190,7 @@ export class WorkflowEngine {
         for (const edge of wf.edges.filter((e) => e.source === nodeId)) {
           skippedNodes.add(edge.target);
         }
-        if(options.stopOnError)stopped=true;
+        if(options.stopOnError||/FLOW_RATE_LIMITED|FLOW_VERIFICATION_REQUIRED/.test(String(err.message)))stopped=true;
       }
       if(options.delaySeconds && node.data.type === 'flow_generate' && node.data.config?.mediaType === 'Video')await new Promise(resolve=>setTimeout(resolve,Math.min(60,Math.max(0,options.delaySeconds!))*1000));
     };
@@ -282,6 +282,7 @@ export class WorkflowEngine {
           quantity: cfg.quantity || 1,
           options: {
             thinkingLevel: cfg.thinkingLevel,
+            fileAgentBatchId: cfg.a1Product?.batchId,
             autoDownload: !!cfg.autoDownload,
             managedDownload: !!cfg.managedDownload,
             nodeId: cfg.nodeId,
@@ -326,7 +327,7 @@ export class WorkflowEngine {
           ) {
             if (isTransientPollTimeout(busyRes)) busyTimeoutRetries += 1;
             else busyTimeoutRetries = 0;
-            await new Promise(resolve => setTimeout(resolve, submitPayload.mediaType === 'Video' ? 3000 : 750));
+            await new Promise(resolve => setTimeout(resolve, 3000));
             const nextHandle = busyRes.executionHandle || res.executionHandle;
             if (!hasValidFlowHandle(nextHandle)) {
               throw new Error('FLOW_BUSY_HANDLE_MISSING: Flow lost the active task result handle while it was being reconciled. Inspect the Flow tab before retrying.');
@@ -380,7 +381,7 @@ export class WorkflowEngine {
           }
           if (isTransientPollTimeout(res)) pollTimeoutRetries += 1;
           else pollTimeoutRetries = 0;
-          await new Promise(resolve=>setTimeout(resolve,submitPayload.mediaType === 'Video' ? 3000 : 750));
+          await new Promise(resolve=>setTimeout(resolve,3000));
           res=await adapter.getJobStatus(res.executionHandle);
         }
         if (!res.success || res.state!=='completed' || !res.outputs || res.outputs.length === 0) {

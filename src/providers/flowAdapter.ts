@@ -1,5 +1,6 @@
 import { encodeFlowImage } from './flow/mediaTransport';
 import { BaseAdapter } from './baseAdapter';
+import {waitFlowTurn,flowFinished,flowLimited} from './flow/pacing';
 import { ProviderCapabilities, ProviderJobRequest, ProviderJobResult } from '../domain/models';
 
 export type FlowExecutionStage =
@@ -129,6 +130,7 @@ export class FlowAdapter extends BaseAdapter {
   }
 
   private async finishDownload(result: any, handle: any) {
+    await flowFinished(String(handle.resultIdentifier));
     if (result.downloadReceipt?.bytes > 0) return result;
     if (!handle?.autoDownload) return result;
     const video = result.outputs?.find((o: any) => o.mimeType?.startsWith('video/'));
@@ -546,6 +548,12 @@ export class FlowAdapter extends BaseAdapter {
             );
 
             let response: any;
+            await waitFlowTurn(async()=>{
+              const id=request.options?.fileAgentBatchId;
+              if(!id||!chrome.storage?.local)return false;
+              const batch=(await chrome.storage.local.get('aiws_file_agent_batch')).aiws_file_agent_batch;
+              return batch?.id===id&&batch.status==='stopped';
+            });
             try {
               response = await chrome.tabs.sendMessage(tabId, {
                 action: 'SUBMIT_FLOW_PROMPT',
@@ -626,6 +634,8 @@ export class FlowAdapter extends BaseAdapter {
                 action: 'POLL_FLOW_RESULT',
                 payload: { handle: executionHandle },
               });
+              await flowLimited(String(pollRes?.errorCode||'')+' '+String(pollRes?.error||''));
+              if(pollRes?.state==='failed'||pollRes?.state==='needs_user_action'||pollRes?.state==='needs_reconciliation')return {...pollRes,executionHandle};
 
               if (pollRes?.success && pollRes?.state === 'completed' && pollRes.outputs?.length > 0) {
                 return this.finishDownload(
@@ -658,6 +668,7 @@ export class FlowAdapter extends BaseAdapter {
               };
             }
 
+            await flowLimited(String(response?.errorCode||'')+' '+String(response?.error||''));
             if (response?.errorCode === 'CAPABILITY_UNAVAILABLE') {
               return {
                 success: false,
@@ -787,6 +798,7 @@ export class FlowAdapter extends BaseAdapter {
           action: 'POLL_FLOW_RESULT',
           payload: { handle },
         });
+        await flowLimited(String(pollRes?.errorCode||'')+' '+String(pollRes?.error||''));
 
         if (pollRes?.state === 'needs_reconciliation') {
           return {

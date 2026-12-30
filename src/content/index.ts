@@ -1,6 +1,7 @@
 import {canonicalizeFlowMediaUrl} from '../providers/flow/mediaTransport';
 import { FlowV2Driver } from '../providers/flow/flowV2Driver';
 import {flowPromptMatches} from '../providers/flow/promptReadback';
+import {flowRestriction} from '../providers/flow/pacing';
 import {bindMuseThread,museActivity,museStopButton,museVideoUrls,museMessageAccepted,museOutputMedia} from '../providers/museTracking';
 /**
  * Content Script for Web Sessions (Google Flow, ChatGPT, Grok, Gemini, Muse)
@@ -210,7 +211,8 @@ export class GoogleFlowDOMDriver {
     if (errorEl && errorEl.textContent) {
       const txt = errorEl.textContent.trim();
       if (txt.length > 0 && !txt.toLowerCase().includes('dismiss')) {
-        return txt;
+        const restriction=flowRestriction(txt);
+        return restriction?restriction+': '+txt:txt;
       }
     }
     return null;
@@ -680,7 +682,7 @@ export function handleContentMessage(message: any, sender: any, sendResponse: (r
             inputRecheckError=String(error?.message||error);
           }
         }
-        const retryCandidate=submitElapsed>=5_000&&!hasPendingUi&&submitIdle&&tracked?.submissionAck==='unconfirmed'&&sameDraft&&(tracked.submissionRetryCount||0)<1;
+        const retryCandidate=submitElapsed>=30_000&&!hasPendingUi&&submitIdle&&tracked?.submissionAck==='unconfirmed'&&sameDraft&&(tracked.submissionRetryCount||0)<1;
         if(tracked)tracked.unconfirmedIdlePolls=retryCandidate?(tracked.unconfirmedIdlePolls||0)+1:0;
         if (retryCandidate && (tracked?.unconfirmedIdlePolls||0)>=2) {
           // The first click had no observable acknowledgement. Reconcile the

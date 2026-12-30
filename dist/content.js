@@ -737,6 +737,14 @@
     return expected.trim().length > 0 && normalizeFlowPrompt(actual) === normalizeFlowPrompt(expected);
   }
 
+  // src/providers/flow/pacing.ts
+  var FLOW_RATE_BACKOFF_MS = 15 * 60 * 1e3;
+  var lane = Promise.resolve();
+  function flowRestriction(text2) {
+    if (/FLOW_VERIFICATION_REQUIRED|captcha|unusual (?:activity|traffic)|verify (?:you are|that you)|xác minh.*(?:người|robot)/i.test(text2)) return "FLOW_VERIFICATION_REQUIRED";
+    if (/HTTP_429|\b429\b|too many requests|rate.?limit|resource.?exhausted|try again later|temporarily (?:blocked|unavailable)|quá nhiều yêu cầu|giới hạn.*(?:tạo|yêu cầu)|thử lại sau/i.test(text2)) return "FLOW_RATE_LIMITED";
+  }
+
   // src/providers/museTracking.ts
   var museStopButton = (root = document) => Array.from(root.querySelectorAll("button")).find((b) => !b.disabled && /stop task|stop generating|dừng nhiệm vụ|dừng tạo/i.test([b.getAttribute("aria-label"), b.title, b.textContent].join(" ")));
   function museVideoUrls(root = document) {
@@ -1000,7 +1008,8 @@
       if (errorEl && errorEl.textContent) {
         const txt = errorEl.textContent.trim();
         if (txt.length > 0 && !txt.toLowerCase().includes("dismiss")) {
-          return txt;
+          const restriction = flowRestriction(txt);
+          return restriction ? restriction + ": " + txt : txt;
         }
       }
       return null;
@@ -1420,7 +1429,7 @@
               inputRecheckError = String(error?.message || error);
             }
           }
-          const retryCandidate = submitElapsed >= 5e3 && !hasPendingUi && submitIdle && tracked?.submissionAck === "unconfirmed" && sameDraft && (tracked.submissionRetryCount || 0) < 1;
+          const retryCandidate = submitElapsed >= 3e4 && !hasPendingUi && submitIdle && tracked?.submissionAck === "unconfirmed" && sameDraft && (tracked.submissionRetryCount || 0) < 1;
           if (tracked) tracked.unconfirmedIdlePolls = retryCandidate ? (tracked.unconfirmedIdlePolls || 0) + 1 : 0;
           if (retryCandidate && (tracked?.unconfirmedIdlePolls || 0) >= 2) {
             tracked.submissionRetryCount = (tracked.submissionRetryCount || 0) + 1;
