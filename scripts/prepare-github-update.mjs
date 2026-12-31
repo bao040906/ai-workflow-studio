@@ -3,13 +3,15 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {validateRelease,RUNNING_VERSION} from '../mcp-server/updater.mjs';
+import {verifyCommittedRelease} from './verify-github-update.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const pkg=JSON.parse(await fs.readFile(path.join(root,'package.json'),'utf8'));
 const version=pkg.version,release=path.join(root,'updates','releases',version);
 if(process.argv[2]==='channel'){
  const commit=process.argv[3];if(!/^[a-f0-9]{40}$/.test(commit||''))throw Error('Provide payload commit SHA');
  const metadata=JSON.parse(await fs.readFile(path.join(release,'files.json'),'utf8'));
- await fs.writeFile(path.join(root,'updates','stable.json'),JSON.stringify(validateRelease({...metadata,commit}),null,2)+'\n');
+ const verified=await verifyCommittedRelease({...metadata,commit});
+ await fs.writeFile(path.join(root,'updates','stable.json'),JSON.stringify(verified,null,2)+'\n');
  console.log('Stable channel prepared for '+version+' at '+commit);
 }else if(process.argv[2]==='prepare'){
  if(version!==RUNNING_VERSION)throw Error('Update RUNNING_VERSION first');

@@ -37,5 +37,19 @@ Nếu bridge được mở thủ công và không có bridge-process.json, dừn
    Kênh stable trỏ vào SHA cố định, nên file tải luôn khớp cùng một bản phát hành.
 6. Không sửa payload của version đã phát hành; tăng version mới nếu cần sửa. Kiểm tra trên Settings.
 
+Lệnh `channel` kiểm tra kích thước và SHA-256 của từng blob trong commit payload,
+đồng thời đối chiếu phiên bản extension/bridge trước khi ghi stable.json.
+Có thể kiểm tra lại bằng `node scripts/verify-github-update.mjs`.
+Không dùng công cụ upload text có thể đổi CRLF/LF cho payload; giữ nguyên byte
+theo `.gitattributes`. Sau khi công bố, tải thử toàn bộ file qua URL commit cố định.
+
+### Phát hành lại 1.6.162
+
+Bản 1.6.161 có 7 file bị đổi CRLF thành LF khi upload, làm sai kích thước/SHA-256.
+Bản 1.6.162 đóng gói lại các asset extension của 1.6.161, giữ thay đổi chọn thư mục
+và Canvas bridge, đồng bộ manifest, release-info và RUNNING_VERSION lên 1.6.162.
+Các asset biên dịch được dùng lại vì đây là sửa gói phát hành. Payload mới được
+tạo từ byte thực tế và kiểm tra ở commit trước khi chuyển kênh stable.
+
 Bộ cài một lần được tạo với URL commit và SHA-256 cố định của updates/bootstrap.mjs.
 Các khóa kiểm thử và config cục bộ không thuộc repo hoặc payload.
