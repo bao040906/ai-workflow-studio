@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "app": "ai-workflow-studio",
-  "version": "1.6.162",
-  "notes": "Sửa gói cập nhật sai SHA-256 do chuyển đổi xuống dòng; đồng bộ phiên bản extension và bridge 1.6.162. Giữ các sửa lỗi của 1.6.161.",
+  "version": "1.6.163",
+  "notes": "Sửa xóa node và dây nối trên Canvas/extension; thêm nút xóa dây nối, Delete/Backspace, xóa nguyên tử và Undo/Redo.",
   "files": [
     {
       "path": "bridge/aninail-shopify.mjs",
@@ -37,7 +37,7 @@
     {
       "path": "bridge/release-info.json",
       "bytes": 50,
-      "sha256": "9b6e89934b19e4af268bc0300ead6c608d141d29008a4b7d170f938eb373894b"
+      "sha256": "a70cc88ead3bf32e71e853ba5ec7e20590cf4e55fcc255d4ccda72d0fb5841c7"
     },
     {
       "path": "bridge/shopify-catalog.mjs",
@@ -47,7 +47,7 @@
     {
       "path": "bridge/updater.mjs",
       "bytes": 11571,
-      "sha256": "f5e802f1e4a2c649e90661254b93751dc7ee84c3bde369a36d91c61df4dd7a16"
+      "sha256": "84e9a5cd76a3814b22beb4c8a03b6b5dc048dd1a56e956288a04682b46134d77"
     },
     {
       "path": "bridge/video-editor.mjs",
@@ -145,14 +145,14 @@
       "sha256": "e845dc6df188fa820ba7a301a3badee02474ec41cefb1a63243318fe598290dc"
     },
     {
-      "path": "extension/assets/workflow-CSWEzJoF.css",
-      "bytes": 23099,
-      "sha256": "05bc90c7e8c6a7344410ef8f8710d9a0aa5e8ffb72bcdb9d123f664b9ed9b5fb"
+      "path": "extension/assets/workflow-CWI2HaIN.css",
+      "bytes": 23492,
+      "sha256": "4fbe75da5e64e6049877a37b6ff699954f3ff6072ad266bd8ac5921d7ca7eadf"
     },
     {
-      "path": "extension/assets/workflow-JU31he9Q.js",
-      "bytes": 243006,
-      "sha256": "7e7d4ac5ae81210f9778d112fd874cd23ff4300dee08e90562d6eacbbf7eb3e5"
+      "path": "extension/assets/workflow-DHYfrLAx.js",
+      "bytes": 244747,
+      "sha256": "fbe6db407cdfef922aaa3f2025ecbf904caeb8cc58e0f532bae85ab6e5945b11"
     },
     {
       "path": "extension/background.js",
@@ -197,7 +197,7 @@
     {
       "path": "extension/manifest.json",
       "bytes": 2370,
-      "sha256": "73ad5b37914423a31f71a6729b96d848ed756f3eaab7a91471170de2a690af2c"
+      "sha256": "033a8dbb3d45eb53b1d7f61f1f132ea90358c2adf7a110fbd87e53750dfb5eec"
     },
     {
       "path": "extension/settings.html",
@@ -217,8 +217,8 @@
     {
       "path": "extension/workflow.html",
       "bytes": 1254,
-      "sha256": "6a881956ce4e780bc4c4ef3d756ec4926295667db32c15199fc93850f01f87c2"
+      "sha256": "7a570eca0d534782559de555dbe891bce1d4740cd94e11bb5f206a600ace4fca"
     }
   ],
-  "commit": "69c8b10f511a96b15764e34d5e55f68e7b7ae7ef"
+  "commit": "0973471aee2fdc70795a09e20549963e9feefff2"
 }
