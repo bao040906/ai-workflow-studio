@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-export function NodeInspector({node,update,close,run,connections,removeEdge,moveEdge}:any){
+export function NodeInspector({node,update,close,run,connections,removeEdge,moveEdge,remove,readOnly}:any){
  const [tab,setTab]=useState('Config');if(!node)return null;const d=node.data,c=d.config||{};
  const set=(key:string,value:any)=>update({config:{...c,[key]:value}});
  const field=(key:string,label:string,choices?:string[],kind='text')=><label key={key}>{label}{choices?<select value={c[key]??choices[0]} onChange={e=>set(key,e.target.value)}>{choices.map(v=><option value={v} key={v}>{{'current-image':'Current Flow image model','current-video':'Current Flow video model','nano-banana-2.1':'🍌 Nano Banana 2.1','nano-banana-pro':'🍌 Nano Banana Pro','nano-banana-2-lite':'🍌 Nano Banana 2 Lite',current:'Current / unchanged',json_path:'JSON key'}[v]||v}</option>)}</select>:kind==='checkbox'?<input type="checkbox" checked={!!c[key]} onChange={e=>set(key,e.target.checked)}/>:kind==='textarea'?<textarea rows={6} value={c[key]||''} onChange={e=>set(key,e.target.value)}/>:<input type={kind} value={c[key]??''} onChange={e=>set(key,kind==='number'?Number(e.target.value):e.target.value)}/>}</label>;
@@ -21,7 +21,7 @@ export function NodeInspector({node,update,close,run,connections,removeEdge,move
  {d.type==='transform'&&<>{field('operation','Operation',['resize','crop','rotate'])}{['width','height','cropX','cropY','cropWidth','cropHeight','rotationDegrees'].map(k=>field(k,k,undefined,'number'))}{field('format','Format',['image/png','image/jpeg','image/webp'])}</>}
  {d.type==='condition'&&<>{field('operator','Operator',['equals','contains','not_empty'])}{field('valueA','Value A')}{field('valueB','Value B')}</>}
  {d.type==='ai_agent'&&<>{field('prompt','Prompt',undefined,'textarea')}{field('useAi','Use AI',undefined,'checkbox')}{field('task','Task',['enhance','summarize','translate'])}</>}
- <h4>Connections · reference order</h4>{connections.map((e:any,i:number)=><div className="connection-row" key={e.id}><span>{i+1}. {e.sourceLabel} → {e.targetHandle||'input'}</span><button title="Move connection up" onClick={()=>moveEdge(e.id,-1)}>↑</button><button title="Move connection down" onClick={()=>moveEdge(e.id,1)}>↓</button><button title="Delete connection" onClick={()=>removeEdge(e.id)}>×</button></div>)}
+ <h4>Connections · reference order</h4>{connections.map((e:any,i:number)=><div className="connection-row" key={e.id}><span>{i+1}. {e.sourceLabel} → {e.targetHandle||'input'}</span><button title="Move connection up" onClick={()=>moveEdge(e.id,-1)}>↑</button><button title="Move connection down" onClick={()=>moveEdge(e.id,1)}>↓</button><button disabled={readOnly} title="Delete connection" aria-label="Delete connection" onClick={()=>removeEdge(e.id)}>×</button></div>)}
  </section>}
- <footer><button onClick={close}>Close</button><button className="accent" onClick={run}>Run node</button></footer></aside>;
+ <footer><button onClick={close}>Close</button><button className="delete-node" disabled={readOnly} onClick={remove}>Delete node</button><button className="accent" onClick={run}>Run node</button></footer></aside>;
 }
